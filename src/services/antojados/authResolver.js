@@ -26,13 +26,16 @@
  */
 
 const { getPool, sql, randomUUID } = require('./_shared');
-const { createHash } = require('crypto');
+const { createHash, randomInt } = require('crypto');
 const { registerSocialUser } = require('./authSocialResolver');
 const { registerSponsorUser, registerEmployeeWithInvite } = require('./authSponsorResolver');
+const { ensureConsentSchema } = require('./authRegistrationShared');
 const {
   deliverRecoveryCode,
   normalizeChannel,
   resolveTarget,
+  isDirectCodeAllowed,
+  describeDeliveryConfiguration,
 } = require('./passwordRecoveryDelivery');
 
 function hashRecoveryCode(code) {
@@ -40,7 +43,7 @@ function hashRecoveryCode(code) {
 }
 
 function createRecoveryCode() {
-  const code = Math.floor(100000 + Math.random() * 900000);
+  const code = randomInt(100000, 1000000);
   return String(code);
 }
 
@@ -233,12 +236,14 @@ async function ensureExplorerSchema(request) {
   `);
 }
 
-async function registerUser(payload) {
+async function registerUser(payload, meta) {
   const effectiveInstanceType = String(payload?.instance_type || 'user').trim().toLowerCase();
+  // Esquema de consentimiento (idempotente) antes de escribir el alta.
+  await ensureConsentSchema(getPool('antojados').request());
   if (effectiveInstanceType === 'sponsor') {
-    return registerSponsorUser(payload);
+    return registerSponsorUser(payload, meta);
   }
-  return registerSocialUser(payload);
+  return registerSocialUser(payload, meta);
 }
 
 async function loginUser({ email_hash, login_identifier, password_secret_ref }) {
@@ -527,6 +532,28 @@ async function recordPasswordRecoveryDelivery({
     `);
 }
 
+/**
+ * Forma única de la respuesta de alta de recuperación.
+ *
+ * Se emite tanto en el camino exitoso como en toda cuenta no elegible
+ * (inexistente o no activa): mismo contrato, mismo mensaje y, cuando no hubo
+ * entrega, un id opaco que no corresponde a ninguna fila. Un verify sobre ese id
+ * falla con el mismo 404 que un id caducado, así que la respuesta deja de ser un
+ * oráculo de existencia de cuentas.
+ */
+function buildUniformRecoveryResponse({ channel, masked, deliveryStatus, recoveryRequestId }) {
+  return {
+    recovery_request_id: recoveryRequestId || randomUUID(),
+    recovery_code: null,
+    expires_at: new Date(Date.now() + 900 * 1000).toISOString(),
+    expires_in_seconds: 900,
+    delivery_channel: channel,
+    delivery_status: deliveryStatus,
+    delivery_target_masked: masked || null,
+    message: 'Si el correo corresponde a una cuenta activa, enviaremos un codigo de recuperacion que expira en 15 minutos.',
+  };
+}
+
 async function requestPasswordRecovery({ email_hash, delivery_channel, email }) {
   if (!email_hash) {
     throw Object.assign(new Error('email_hash es requerido'), { status: 400 });
@@ -535,12 +562,27 @@ async function requestPasswordRecovery({ email_hash, delivery_channel, email }) 
     throw Object.assign(new Error('email_hash inválido: debe ser SHA-256 hexadecimal de 64 caracteres'), { status: 400 });
   }
 
+  const channel = normalizeChannel(delivery_channel);
+  if (channel === 'email') {
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)
+      || createHash('sha256').update(normalizedEmail, 'utf8').digest('hex') !== String(email_hash).toLowerCase()) {
+      throw Object.assign(new Error('El correo no coincide con la solicitud de recuperación'), { status: 400 });
+    }
+    const deliveryConfiguration = describeDeliveryConfiguration();
+    if (!deliveryConfiguration[channel].configured && !isDirectCodeAllowed()) {
+      console.error(`[Auth] Recuperación no disponible: transporte ${channel} no configurado`);
+      throw Object.assign(new Error('La recuperación de contraseña no está disponible por el momento. Contacta a soporte.'), { status: 503 });
+    }
+  }
+
   const pool = getPool('antojados');
   const tr = new sql.Transaction(pool);
-  const channel = normalizeChannel(delivery_channel);
+  let transactionOpen = false;
 
   try {
     await tr.begin();
+    transactionOpen = true;
     const schemaRequest = new sql.Request(tr);
     await ensurePasswordRecoverySchema(schemaRequest);
 
@@ -553,11 +595,26 @@ async function requestPasswordRecovery({ email_hash, delivery_channel, email }) 
       `);
 
     const identityRow = identity.recordset[0] || null;
-    if (!identityRow) {
-      throw Object.assign(new Error('No existe una cuenta para ese correo'), { status: 404 });
-    }
-    if (String(identityRow.status || '').toLowerCase() !== 'active') {
-      throw Object.assign(new Error('La cuenta existe pero no está activa'), { status: 409 });
+    const eligible = Boolean(identityRow)
+      && String(identityRow.status || '').toLowerCase() === 'active';
+
+    if (!eligible) {
+      // Ni la inexistencia ni la inactividad se declaran: se responde la misma
+      // forma que en el camino exitoso y no se persiste solicitud alguna.
+      const masked = resolveTarget({
+        channel,
+        email,
+        phone_e164: identityRow?.phone_e164,
+      }).masked;
+
+      await tr.commit();
+      transactionOpen = false;
+
+      return buildUniformRecoveryResponse({
+        channel,
+        masked,
+        deliveryStatus: 'accepted',
+      });
     }
 
     const throttle = await new sql.Request(tr)
@@ -607,13 +664,14 @@ async function requestPasswordRecovery({ email_hash, delivery_channel, email }) 
       `);
 
     await tr.commit();
+    transactionOpen = false;
 
     const delivery = await deliverRecoveryCode({
       channel,
       target: target.target,
       code: recoveryCode,
-      recovery_request_id: recoveryId,
-      user_id: identityRow.user_id,
+      recoveryRequestId: recoveryId,
+      userId: identityRow.user_id,
     });
 
     await recordPasswordRecoveryDelivery({
@@ -624,29 +682,85 @@ async function requestPasswordRecovery({ email_hash, delivery_channel, email }) 
       delivery,
     });
 
-    const allowDirectCode = String(process.env.PASSWORD_RECOVERY_ALLOW_DIRECT_CODE || '').toLowerCase() === 'true';
-    if (!allowDirectCode && !['sent', 'dev_direct_response'].includes(delivery.status)) {
-      throw Object.assign(new Error(delivery.error || 'No se pudo enviar el codigo de recuperacion'), { status: 503 });
+    const allowDirectCode = isDirectCodeAllowed();
+    const delivered = ['sent', 'dev_direct_response'].includes(delivery.status);
+
+    if (!delivered) {
+      // Una solicitud 'pending' que nunca salió bloquea el throttle de 60s y se
+      // queda sin salida. Se marca 'failed' (fuera de la ventana del throttle)
+      // conservando el motivo que ya escribió recordPasswordRecoveryDelivery.
+      await new sql.Request(pool)
+        .input('id', sql.NVarChar(64), recoveryId)
+        .query(`
+          UPDATE antojados_core.auth_password_recovery
+          SET status = 'failed',
+              updated_at = SYSUTCDATETIME()
+          WHERE id = @id AND status = 'pending'
+        `);
     }
 
-    return {
-      recovery_request_id: recoveryId,
-      recovery_code: allowDirectCode ? recoveryCode : null,
-      expires_in_seconds: 900,
-      delivery_channel: channel,
-      delivery_status: delivery.status,
-      delivery_target_masked: target.masked,
-      message: delivery.status === 'dev_direct_response'
-        ? 'Codigo de recuperacion generado en modo desarrollo. Expira en 15 minutos.'
-        : 'Codigo de recuperacion enviado. Expira en 15 minutos.',
-    };
+    // Respuesta uniforme también en el camino exitoso. Si el cliente pudiera
+    // distinguir 'sent' de un rechazo, o recibir un 503 sólo cuando la cuenta
+    // existe, la diferencia volvería a enumerar cuentas. El estado real de la
+    // entrega queda en la fila y en auth_password_recovery_delivery_log.
+    const uniform = buildUniformRecoveryResponse({
+      channel,
+      masked: target.masked,
+      deliveryStatus: 'accepted',
+      recoveryRequestId: recoveryId,
+    });
+
+    if (allowDirectCode) {
+      return {
+        ...uniform,
+        recovery_code: recoveryCode,
+        message: 'Codigo de recuperacion generado en modo desarrollo. Expira en 15 minutos.',
+      };
+    }
+
+    return uniform;
   } catch (e) {
-    try {
-      await tr.rollback();
-    } catch (rollbackError) {
-      console.warn('requestPasswordRecovery.rollback_failed', rollbackError);
+    if (transactionOpen) {
+      try {
+        await tr.rollback();
+      } catch (rollbackError) {
+        console.warn('requestPasswordRecovery.rollback_failed', rollbackError);
+      }
     }
     throw e;
+  }
+}
+
+async function validateRecoveryAttempt(tr, row, recoveryRequestId, recoveryCodeHash) {
+  if (!row) {
+    throw Object.assign(new Error('Solicitud de recuperación no encontrada'), { status: 404 });
+  }
+  if (row.status === 'used') {
+    throw Object.assign(new Error('La solicitud de recuperación ya fue utilizada'), { status: 409 });
+  }
+  if (!['pending', 'verified'].includes(row.status)) {
+    throw Object.assign(new Error('La solicitud de recuperación ya no está disponible'), { status: 410 });
+  }
+  let error;
+  let update;
+  const expiresAt = new Date(row.expires_at).getTime();
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+    error = Object.assign(new Error('El código de recuperación expiró'), { status: 410 });
+    update = "status = 'expired'";
+  } else if (row.attempt_count >= row.max_attempts) {
+    error = Object.assign(new Error('Se alcanzó el máximo de intentos para este código'), { status: 429 });
+    update = "status = 'expired'";
+  } else if (String(row.recovery_code_hash) !== recoveryCodeHash) {
+    error = Object.assign(new Error('Código de recuperación inválido'), { status: 401 });
+    update = 'attempt_count = attempt_count + 1';
+  }
+  if (error) {
+    await new sql.Request(tr)
+      .input('id', sql.NVarChar(64), recoveryRequestId)
+      .query(`UPDATE antojados_core.auth_password_recovery SET ${update}, updated_at = SYSUTCDATETIME() WHERE id = @id`);
+    await tr.commit();
+    error.recoveryTransactionCommitted = true;
+    throw error;
   }
 }
 
@@ -671,50 +785,7 @@ async function verifyPasswordRecoveryCode({ recovery_request_id, recovery_code }
         WHERE id = @id
       `);
 
-    const row = lookup.recordset[0] || null;
-    if (!row) {
-      throw Object.assign(new Error('Solicitud de recuperación no encontrada'), { status: 404 });
-    }
-
-    if (new Date(row.expires_at).getTime() < Date.now()) {
-      await new sql.Request(tr)
-        .input('id', sql.NVarChar(64), recovery_request_id)
-        .query(`
-          UPDATE antojados_core.auth_password_recovery
-          SET status = 'expired',
-              updated_at = SYSUTCDATETIME()
-          WHERE id = @id
-        `);
-      throw Object.assign(new Error('El código de recuperación expiró'), { status: 410 });
-    }
-
-    if (row.status === 'used') {
-      throw Object.assign(new Error('La solicitud de recuperación ya fue utilizada'), { status: 409 });
-    }
-
-    if (row.attempt_count >= row.max_attempts) {
-      await new sql.Request(tr)
-        .input('id', sql.NVarChar(64), recovery_request_id)
-        .query(`
-          UPDATE antojados_core.auth_password_recovery
-          SET status = 'expired',
-              updated_at = SYSUTCDATETIME()
-          WHERE id = @id
-        `);
-      throw Object.assign(new Error('Se alcanzó el máximo de intentos para este código'), { status: 429 });
-    }
-
-    if (String(row.recovery_code_hash) !== recoveryCodeHash) {
-      await new sql.Request(tr)
-        .input('id', sql.NVarChar(64), recovery_request_id)
-        .query(`
-          UPDATE antojados_core.auth_password_recovery
-          SET attempt_count = attempt_count + 1,
-              updated_at = SYSUTCDATETIME()
-          WHERE id = @id
-        `);
-      throw Object.assign(new Error('Código de recuperación inválido'), { status: 401 });
-    }
+    await validateRecoveryAttempt(tr, lookup.recordset[0] || null, recovery_request_id, recoveryCodeHash);
 
     await new sql.Request(tr)
       .input('id', sql.NVarChar(64), recovery_request_id)
@@ -733,10 +804,12 @@ async function verifyPasswordRecoveryCode({ recovery_request_id, recovery_code }
       message: 'Código válido. Puedes actualizar la contraseña.',
     };
   } catch (e) {
-    try {
-      await tr.rollback();
-    } catch (rollbackError) {
-      console.warn('verifyPasswordRecoveryCode.rollback_failed', rollbackError);
+    if (!e.recoveryTransactionCommitted) {
+      try {
+        await tr.rollback();
+      } catch (rollbackError) {
+        console.warn('verifyPasswordRecoveryCode.rollback_failed', rollbackError);
+      }
     }
     throw e;
   }
@@ -766,24 +839,13 @@ async function resetPasswordWithRecovery({ recovery_request_id, recovery_code, p
     const lookup = await new sql.Request(tr)
       .input('id', sql.NVarChar(64), recovery_request_id)
       .query(`
-        SELECT TOP 1 id, user_id, status, expires_at, recovery_code_hash
+        SELECT TOP 1 id, user_id, status, attempt_count, max_attempts, expires_at, recovery_code_hash
         FROM antojados_core.auth_password_recovery WITH (UPDLOCK, HOLDLOCK)
         WHERE id = @id
       `);
 
     const row = lookup.recordset[0] || null;
-    if (!row) {
-      throw Object.assign(new Error('Solicitud de recuperación no encontrada'), { status: 404 });
-    }
-    if (new Date(row.expires_at).getTime() < Date.now()) {
-      throw Object.assign(new Error('El código de recuperación expiró'), { status: 410 });
-    }
-    if (row.status === 'used') {
-      throw Object.assign(new Error('La solicitud de recuperación ya fue utilizada'), { status: 409 });
-    }
-    if (String(row.recovery_code_hash) !== recoveryCodeHash) {
-      throw Object.assign(new Error('Código de recuperación inválido'), { status: 401 });
-    }
+    await validateRecoveryAttempt(tr, row, recovery_request_id, recoveryCodeHash);
 
     await new sql.Request(tr)
       .input('user_id', sql.NVarChar(64), row.user_id)
@@ -814,10 +876,12 @@ async function resetPasswordWithRecovery({ recovery_request_id, recovery_code, p
       message: 'Contraseña actualizada correctamente',
     };
   } catch (e) {
-    try {
-      await tr.rollback();
-    } catch (rollbackError) {
-      console.warn('resetPasswordWithRecovery.rollback_failed', rollbackError);
+    if (!e.recoveryTransactionCommitted) {
+      try {
+        await tr.rollback();
+      } catch (rollbackError) {
+        console.warn('resetPasswordWithRecovery.rollback_failed', rollbackError);
+      }
     }
     throw e;
   }

@@ -22,6 +22,12 @@ function mapDimensionLocation(row) {
   if (!row?.location_id) throw new Error('mapDimensionLocation: location_id faltante');
   return {
     location_id: row.location_id,
+    template_location_id: row.template_location_id,
+    checked_location_id: row.checked_location_id ?? null,
+    control_mode: row.control_mode,
+    is_checked: row.is_checked ?? false,
+    visible_override: row.visible_override ?? null,
+    enabled_override: row.enabled_override ?? null,
     instance_id: row.instance_id,
     root_location_id: row.root_location_id ?? null,
     parent_location_id: row.parent_location_id ?? null,

@@ -126,7 +126,7 @@ async function getEconomicSnapshot(sponsorBizId, { period_type, limit = 12, offs
     + '  es.snapshot_json,\n'
     + '  es.synced_from_corp_at,\n'
     + '  es.updated_at\n'
-    + 'FROM antojados_core.biz_tenant_economic_snapshot es\n'
+    + 'FROM gt_antojadosmx_finanzas_ingresos.biz_tenant_economic_snapshot es\n'
     + where + '\n'
     + 'ORDER BY es.snapshot_date DESC\n'
     + 'OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY'
@@ -150,7 +150,7 @@ async function syncEconomicSnapshot(sponsorBizId, {
     .input('date', sql.Date, new Date(snapshot_date))
     .input('ptype', sql.NVarChar(20), period_type)
     .query(
-      'SELECT id FROM antojados_core.biz_tenant_economic_snapshot\n'
+      'SELECT id FROM gt_antojadosmx_finanzas_ingresos.biz_tenant_economic_snapshot\n'
       + 'WHERE ' + SPONSOR_BIZ_KEY + ' = @sponsorBizId AND snapshot_date = @date AND period_type = @ptype'
     );
 
@@ -170,7 +170,7 @@ async function syncEconomicSnapshot(sponsorBizId, {
       .input('engScore', sql.Decimal(5, 2), engagement_score ?? null)
       .input('snapJson', sql.NVarChar(sql.MAX), snapshotStr)
       .query(`
-        UPDATE antojados_core.biz_tenant_economic_snapshot
+        UPDATE gt_antojadosmx_finanzas_ingresos.biz_tenant_economic_snapshot
         SET revenue_total = @revTotal,
             revenue_tiles = @revTiles,
             revenue_packages = @revPkg,
@@ -194,7 +194,7 @@ async function syncEconomicSnapshot(sponsorBizId, {
       .input('engScore', sql.Decimal(5, 2), engagement_score ?? null)
       .input('snapJson', sql.NVarChar(sql.MAX), snapshotStr)
       .query(
-        'INSERT INTO antojados_core.biz_tenant_economic_snapshot\n'
+        'INSERT INTO gt_antojadosmx_finanzas_ingresos.biz_tenant_economic_snapshot\n'
         + '  (id, ' + SPONSOR_BIZ_KEY + ', snapshot_date, period_type,\n'
         + '   revenue_total, revenue_tiles, revenue_packages, tiles_delivered,\n'
         + '   engagement_score, snapshot_json, synced_from_corp_at, created_at, updated_at)\n'

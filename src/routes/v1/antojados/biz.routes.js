@@ -39,9 +39,38 @@
  */
 const { Router } = require('express');
 const svc = require('../../../services/antojados/biz.service');
+const sessions = require('../../../services/antojados/authSession.service');
+const sponsorPublish = require('../../../services/antojados/sponsorPublish.service');
 const { parsePage, send } = require('./_helpers');
 
 const router = Router();
+
+if (process.env.AMX_SPONSOR_DRAFT_ENABLED === 'true') {
+  const respond = operation => async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      return res.status(201).json(await operation(req.authUserId, req.body));
+    } catch (error) {
+      if (!error.status || error.status >= 500) console.error('[sponsor-publish] Error:', error.message);
+      return res.status(error.status || 500).json({
+        error: error.status && error.status < 500 ? error.message : 'No se pudo preparar la publicación.',
+      });
+    }
+  };
+  router.post('/biz/publish/subidas', sessions.requireSession, respond(sponsorPublish.createUpload));
+  router.post('/biz/publish/borradores', sessions.requireSession, respond(sponsorPublish.createDraft));
+  router.get('/biz/publish/borradores', sessions.requireSession, async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try {
+      return res.json(await sponsorPublish.listDrafts(req.authUserId, req.query));
+    } catch (error) {
+      if (!error.status || error.status >= 500) console.error('[sponsor-publish] Error al consultar borradores:', error.message);
+      return res.status(error.status || 500).json({
+        error: error.status && error.status < 500 ? error.message : 'No se pudieron consultar los borradores.',
+      });
+    }
+  });
+}
 
 // POST /api/v1/antojados/biz/posts
 // Body: { sponsor_id, channel, feed_type?, badge_id?, city_code?, zone_code?, media_url?, media_gallery?, campos_json?, asset_id? }
@@ -73,7 +102,7 @@ router.post('/biz/posts', (req, res) => {
     city_code: city_code || null,
     zone_code: zone_code || null,
     media_url: media_url || null,
-    media_gallery: Array.isArray(media_gallery) ? media_gallery : null,
+    media_gallery: media_gallery ?? null,
     campos_json: campos_json || doc_json || null,
     asset_id: asset_id || null,
   };
@@ -120,6 +149,13 @@ router.get('/biz/posts/:biz_post_id', (req, res) => {
 router.post('/biz/posts/:biz_post_id/like', (req, res) => {
   if (!req.body.user_id) return res.status(400).json({ error: 'user_id es requerido' });
   send(res, svc.likeBizPost({ biz_post_id: req.params.biz_post_id, user_id: req.body.user_id }));
+});
+
+// POST /api/v1/antojados/biz/posts/:biz_post_id/view  (requiere user_id)
+router.post('/biz/posts/:biz_post_id/view', (req, res) => {
+  // biz_post_interactions.user_id es NOT NULL con FK: sin sesion no se mide.
+  if (!req.body?.user_id) return res.json({ ok: true, skipped: true });
+  send(res, svc.viewBizPost({ biz_post_id: req.params.biz_post_id, user_id: req.body?.user_id || null }));
 });
 
 // DELETE /api/v1/antojados/biz/posts/:biz_post_id/like

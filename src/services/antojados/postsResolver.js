@@ -47,6 +47,8 @@
 
 const { getPool, sql, _emitEvent } = require('./_shared');
 const engineClient = require('./engineClient');
+const { withPostTransaction } = require('./postTransaction');
+const { normalizeMediaGallery } = require('./postMedia');
 
 const SQL_REQUIRED_SET_OPTIONS = `
 SET ANSI_NULLS ON;
@@ -57,31 +59,6 @@ SET CONCAT_NULL_YIELDS_NULL ON;
 SET ARITHABORT ON;
 SET NUMERIC_ROUNDABORT OFF;
 `;
-
-function normalizeMediaGallery(mediaGallery, fallbackUrl, mediaType = 'photo') {
-  const source = Array.isArray(mediaGallery) ? mediaGallery : [];
-  const normalized = source
-    .map((item, index) => {
-      if (!item) return null;
-      const candidate = typeof item === 'string' ? { media_url: item } : item;
-      const mediaUrl = candidate.media_url || candidate.feed_url || candidate.full_url || candidate.url || null;
-      if (!mediaUrl) return null;
-      return {
-        media_type: candidate.media_type || mediaType,
-        media_url: mediaUrl,
-        sort_order: Number.isInteger(candidate.sort_order) ? candidate.sort_order : index,
-        asset_id: candidate.asset_id || candidate.intake_id || null,
-        thumb_url: candidate.thumb_url || candidate.media_thumbnail_url || null,
-        feed_url: candidate.feed_url || mediaUrl,
-        full_url: candidate.full_url || mediaUrl,
-      };
-    })
-    .filter(Boolean);
-  if (normalized.length === 0 && fallbackUrl) {
-    normalized.push({ media_type: mediaType, media_url: fallbackUrl, sort_order: 0, asset_id: null, thumb_url: null, feed_url: fallbackUrl, full_url: fallbackUrl });
-  }
-  return normalized;
-}
 
 async function validateBadgeId({ badge_id, grupo = 'soc' }) {
   if (!badge_id) throw Object.assign(new Error('badge_id requerido'), { status: 400 });
@@ -99,9 +76,19 @@ async function validateBadgeId({ badge_id, grupo = 'soc' }) {
   return resolved;
 }
 
-async function publishSocPost({ user_id, channel, feed_type = null, badge_id = null, city_code = null, zone_code = null, media_url = null, media_gallery = null, campos_json = null, asset_id = null }) {
+async function publishSocPost({ user_id, channel, feed_type = null, badge_id = null, city_code = null, zone_code = null, media_url = null, media_gallery = null, campos_json = null, asset_id = null, clase_id = null, interes_id = null, componente = null, visibility = null, feed_destino = null }) {
   if (!user_id) throw Object.assign(new Error('user_id requerido'), { status: 400 });
   if (!channel) throw Object.assign(new Error('channel requerido'), { status: 400 });
+  if (clase_id != null && (!Number.isInteger(clase_id) || clase_id <= 0 || clase_id > 2147483647))
+    throw Object.assign(new Error('clase_id inválido'), { status: 400 });
+  if (interes_id != null && (!Number.isInteger(interes_id) || interes_id <= 0 || interes_id > 2147483647))
+    throw Object.assign(new Error('interes_id inválido'), { status: 400 });
+  if (visibility != null && !['public', 'private'].includes(visibility))
+    throw Object.assign(new Error('visibility inválida'), { status: 400 });
+  if (visibility === 'private')
+    throw Object.assign(new Error('Publicar posts privados todavía no está disponible.'), { status: 409 });
+  if (feed_destino != null && !['pata', 'pachanga'].includes(feed_destino))
+    throw Object.assign(new Error('feed_destino inválido'), { status: 400 });
 
   let resolvedMediaUrl = media_url;
   if (asset_id) {
@@ -112,17 +99,26 @@ async function publishSocPost({ user_id, channel, feed_type = null, badge_id = n
   }
   const resolvedBadgeId = await validateBadgeId({ badge_id, grupo: 'soc' });
 
-  const req = getPool('antojados').request()
-    .input('user_id', sql.NVarChar(64), user_id)
-    .input('channel', sql.NVarChar(30), channel)
-    .input('feed_type', sql.NVarChar(30), feed_type)
-    .input('badge_id', sql.Int, resolvedBadgeId)
-    .input('media_url', sql.NVarChar(500), resolvedMediaUrl)
-    .input('campos_json', sql.NVarChar(sql.MAX), campos_json ? JSON.stringify(campos_json) : null)
-    .input('city_code', sql.NVarChar(20), city_code)
-    .input('zone_code', sql.NVarChar(20), zone_code);
+  const mediaItems = normalizeMediaGallery(media_gallery, resolvedMediaUrl);
+  const postId = await withPostTransaction(getPool('antojados'), async transaction => {
+    const req = new sql.Request(transaction)
+      .input('user_id', sql.NVarChar(64), user_id)
+      .input('channel', sql.NVarChar(30), channel)
+      .input('feed_type', sql.NVarChar(30), feed_type)
+      .input('badge_id', sql.Int, resolvedBadgeId)
+      .input('media_url', sql.NVarChar(500), resolvedMediaUrl)
+      .input('campos_json', sql.NVarChar(sql.MAX), campos_json ? JSON.stringify(campos_json) : null)
+      .input('city_code', sql.NVarChar(20), city_code)
+      .input('zone_code', sql.NVarChar(20), zone_code);
+    if (clase_id != null || interes_id != null) {
+      req.input('clase_id', sql.Int, clase_id).input('interes_id', sql.Int, interes_id).input('componente', sql.NVarChar(20), componente);
+    }
+    if (visibility != null) req.input('visibility', sql.NVarChar(10), visibility);
+    if (feed_destino != null) req.input('feed_destino', sql.NVarChar(20), feed_destino);
 
-  const result = await req.query(`${SQL_REQUIRED_SET_OPTIONS}
+    let result;
+    try {
+      result = await req.query(`${SQL_REQUIRED_SET_OPTIONS}
 DECLARE @out_post_id NVARCHAR(64);
 EXEC antojados_core.usp_publish_soc_post
   @user_id = @user_id,
@@ -133,26 +129,33 @@ EXEC antojados_core.usp_publish_soc_post
   @zone_code = @zone_code,
   @media_url = @media_url,
   @campos_json = @campos_json,
-  @post_id = @out_post_id OUTPUT;
+  @post_id = @out_post_id OUTPUT${clase_id != null || interes_id != null ? ', @clase_id = @clase_id, @interes_id = @interes_id, @componente = @componente' : ''}${visibility != null ? ', @visibility = @visibility' : ''}${feed_destino != null ? ', @feed_destino = @feed_destino' : ''};
 SELECT @out_post_id AS post_id;
 `);
-  const postId = result.recordset?.[0]?.post_id;
+    } catch (error) {
+      if (error.number === 53308) error.status = 400;
+      throw error;
+    }
+    const id = result.recordset?.[0]?.post_id;
+    if (!id) throw new Error('No se pudo confirmar la creación del post social.');
 
-  const mediaItems = normalizeMediaGallery(media_gallery, resolvedMediaUrl);
-  for (const item of mediaItems) {
-    await attachSocPostMedia({ post_id: postId, user_id, ...item });
-  }
+    for (const item of mediaItems) {
+      await attachSocPostMedia({ post_id: id, user_id, ...item }, transaction);
+    }
+    return id;
+  });
 
   _emitEvent({ user_id, post_id: postId, event_type: 'soc_post_created', payload: { channel, feed_type } });
   return { post_id: postId };
 }
 
-async function attachSocPostMedia({ post_id, user_id, media_type = 'photo', media_url, sort_order = 0, asset_id = null, thumb_url = null, feed_url = null, full_url = null }) {
+async function attachSocPostMedia({ post_id, user_id, media_type = 'photo', media_url, sort_order = 0, asset_id = null, thumb_url = null, feed_url = null, full_url = null }, transaction = null) {
   if (!post_id) throw Object.assign(new Error('post_id requerido'), { status: 400 });
   if (!user_id) throw Object.assign(new Error('user_id requerido'), { status: 400 });
   if (!media_url) throw Object.assign(new Error('media_url requerido'), { status: 400 });
 
-  await getPool('antojados').request()
+  const request = transaction ? new sql.Request(transaction) : getPool('antojados').request();
+  await request
     .input('post_id', sql.NVarChar(64), post_id)
     .input('user_id', sql.NVarChar(64), user_id)
     .input('media_type', sql.NVarChar(20), media_type)
@@ -179,13 +182,16 @@ EXEC antojados_core.sp_soc_post_media_attach
 async function uploadSocPostMedia({ post_id, user_id, file_buffer, file_name, mime_type, media_type = 'photo', sort_order = 0, rights = {} }) {
   const { mediaId } = await engineClient.createMediaRequest({
     sourceApp: 'antojados', sourceActorType: 'user', sourceActorId: user_id,
-    targetContext: 'soc_post', mediaType: media_type,
+    targetContext: 'post', mediaType: media_type,
     externalContextId: post_id,
     clientReferenceId: `soc_post-${post_id}-${Date.now()}`,
+    watermarkProfileCode: engineClient.WATERMARK_PROFILE_DEFAULT,
   });
 
-  // Registrar derechos/origen antes de subir el archivo
-  await engineClient.registerRightsOrigin(mediaId, rights);
+  // Registrar derechos/origen antes de subir el archivo (contrato 02g §5.2).
+  // Sin esta declaración el SP resuelve origin_type 'unknown' → admin_review
+  // y la marca que se aplica es la genérica del motor, no la de Antojados.
+  await engineClient.registerRightsOrigin(mediaId, { ...engineClient.RIGHTS_DEFAULT, ...rights });
 
   const uploadResult = await engineClient.uploadOriginal(mediaId, file_buffer, file_name, mime_type);
 
@@ -381,6 +387,30 @@ async function getSocPostInteractionsSummary({ post_id, user_id }) {
   return result.recordset[0] || { has_liked: false, likes_count: 0, comments_count: 0 };
 }
 
+/**
+ * Borra un post social con chequeo de ownership.
+ * Con force=true omite el chequeo (moderación/admin).
+ * Devuelve { ok, post_id }: el mapper y la ruta DELETE esperan post_id.
+ */
+async function deletePost(post_id, user_id, { force = false } = {}) {
+  const row = await getPool('antojados').request()
+    .input('post_id', sql.NVarChar(64), post_id)
+    .query('SELECT user_id FROM antojados_core.soc_posts WHERE post_id = @post_id');
+  const owner = row.recordset[0] && row.recordset[0].user_id;
+  if (!owner) {
+    const err = new Error('post_no_encontrado');
+    err.status = 404;
+    throw err;
+  }
+  if (!force && owner !== user_id) {
+    const err = new Error('no_autorizado');
+    err.status = 403;
+    throw err;
+  }
+  await deleteSocPost(post_id);
+  return { ok: true, post_id };
+}
+
 async function deleteSocPost(post_id) {
   const tr = new sql.Transaction(getPool('antojados'));
   try {
@@ -421,5 +451,6 @@ module.exports = {
   shareSocPost,
   saveSocPost,
   getSocPostInteractionsSummary,
+  deletePost,
   deleteSocPost,
 };

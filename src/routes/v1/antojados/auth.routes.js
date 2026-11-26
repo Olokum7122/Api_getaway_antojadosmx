@@ -30,9 +30,25 @@
  */
 const { Router } = require('express');
 const svc = require('../../../services/antojados/auth.service');
+const sessions = require('../../../services/antojados/authSession.service');
+const accountCompletion = require('../../../services/antojados/accountCompletion.service');
+const accountDeletion = require('../../../services/antojados/accountDeletion.service');
+const moderationReports = require('../../../services/antojados/moderationReports.service');
 const { send } = require('./_helpers');
 
 const router = Router();
+
+/**
+ * Evidencia de la petición para la auditoría del consentimiento.
+ * El log de auditoría guarda ip_address (nvarchar 50) y user_agent (nvarchar 500).
+ */
+function requestEvidence(req) {
+  const forwarded = String(req.headers?.['x-forwarded-for'] || '').split(',')[0].trim();
+  return {
+    ip_address: forwarded || req.ip || req.socket?.remoteAddress || null,
+    user_agent: (req.get && req.get('user-agent')) || req.headers?.['user-agent'] || null,
+  };
+}
 
 function parseLimitOffset(query) {
   const rawLimit = parseInt(query.limit || 50, 10);
@@ -40,6 +56,16 @@ function parseLimitOffset(query) {
   const limit = Number.isFinite(rawLimit) ? Math.min(200, Math.max(1, rawLimit)) : 50;
   const offset = Number.isFinite(rawOffset) ? Math.max(0, rawOffset) : 0;
   return { limit, offset };
+}
+
+async function issueRegisteredSession(result, passwordSecretRef) {
+  try {
+    return { ...result, ...await sessions.issue(result.user_id, passwordSecretRef) };
+  } catch (error) {
+    if (error.status === 401) throw error;
+    console.error('[AuthAPI] Registro completado, pero falló la sesión:', error);
+    throw Object.assign(new Error('La cuenta puede haberse creado, pero no se pudo iniciar sesión. Intenta iniciar sesión antes de volver a registrarte.'), { status: 503 });
+  }
 }
 
 // POST /api/v1/antojados/auth/register
@@ -58,6 +84,8 @@ router.post('/auth/register', (req, res) => {
     'business_name',
     'biz_type',
     'phone',
+    'privacy_policy_accepted',
+    'privacy_policy_version',
   ]);
   const unexpected_fields = Object.keys(req.body || {}).filter((key) => !allowed_fields.has(key));
   if (unexpected_fields.length) {
@@ -112,7 +140,8 @@ router.post('/auth/register', (req, res) => {
   if (passwordConfirmRef && String(passwordConfirmRef) !== String(password_secret_ref)) {
     return res.status(400).json({ error: 'La confirmación de contraseña no coincide' });
   }
-  send(res, svc.registerUser(req.body), 201);
+  send(res, svc.registerUser(req.body, requestEvidence(req)).then(result =>
+    issueRegisteredSession(result, password_secret_ref)), 201);
 });
 
 // POST /api/v1/antojados/auth/register-employee
@@ -127,6 +156,8 @@ router.post('/auth/register-employee', (req, res) => {
     'password_confirm_secret_ref',
     'confirm_password_secret_ref',
     'marketing_opt_in',
+    'privacy_policy_accepted',
+    'privacy_policy_version',
   ]);
   const unexpected_fields = Object.keys(req.body || {}).filter((key) => !allowed_fields.has(key));
   if (unexpected_fields.length) {
@@ -142,7 +173,8 @@ router.post('/auth/register-employee', (req, res) => {
   if (!/^sha256:[a-f0-9]{64}$/i.test(String(password_secret_ref))) {
     return res.status(400).json({ error: 'password_secret_ref inválido: debe usar formato sha256:<64 hex>' });
   }
-  send(res, svc.registerEmployeeWithInvite(req.body), 201);
+  send(res, svc.registerEmployeeWithInvite(req.body, requestEvidence(req)).then(result =>
+    issueRegisteredSession(result, password_secret_ref)), 201);
 });
 
 // POST /api/v1/antojados/auth/login
@@ -155,17 +187,66 @@ router.post('/auth/login', (req, res) => {
   }));
   if ((!email_hash && !login_identifier) || !password_secret_ref)
     return res.status(400).json({ error: 'email_hash o login_identifier y password_secret_ref son requeridos' });
-  send(res, svc.loginUser({ email_hash, login_identifier, password_secret_ref }).then((user) => {
+  send(res, svc.loginUser({ email_hash, login_identifier, password_secret_ref }).then(async (user) => {
     if (!user) {
       console.warn('[AuthAPI] /auth/login reject', JSON.stringify({
         email_hash_prefix: email_hash ? String(email_hash).slice(0, 12) : null,
         login_identifier: login_identifier ? String(login_identifier).trim().toLowerCase() : null,
       }));
+      if (await accountDeletion.findPendingDeletionAccount({ email_hash, login_identifier, password_secret_ref })) {
+        return Promise.reject(Object.assign(new Error('Tu cuenta está en proceso de eliminación. Puedes recuperarla.'), { status: 403, code: 'ACCOUNT_PENDING_DELETION' }));
+      }
       return Promise.reject(Object.assign(new Error('Credenciales inválidas'), { status: 401 }));
     }
+    const suspendedUntil = await moderationReports.getActiveSuspension(user.user_id);
+    if (suspendedUntil) {
+      return Promise.reject(Object.assign(new Error(`Tu cuenta está suspendida hasta el ${new Date(suspendedUntil).toLocaleString('es-MX', { timeZone: 'America/Mexico_City' })} por incumplir las reglas de la comunidad.`), {
+        status: 403, code: 'ACCOUNT_SUSPENDED', suspended_until: suspendedUntil,
+      }));
+    }
     console.log('[AuthAPI] /auth/login success', JSON.stringify({ user_id: user.user_id, username: user.username || null }));
-    return user;
+    return { ...user, ...await sessions.issue(user.user_id, password_secret_ref) };
   }));
+});
+
+// POST /api/v1/antojados/auth/account/recover — reactiva una cuenta con baja abierta tras validar credenciales
+router.post('/auth/account/recover', (req, res) => {
+  const { email_hash, login_identifier, password_secret_ref } = req.body || {};
+  if ((!email_hash && !login_identifier) || !password_secret_ref)
+    return res.status(400).json({ error: 'email_hash o login_identifier y password_secret_ref son requeridos' });
+  send(res, (async () => {
+    const account = await accountDeletion.findPendingDeletionAccount({ email_hash, login_identifier, password_secret_ref });
+    if (!account) throw Object.assign(new Error('No hay una solicitud de baja que recuperar.'), { status: 404 });
+    await accountDeletion.recoverAccount(account.user_id);
+    const user = await svc.loginUser({ email_hash, login_identifier, password_secret_ref });
+    if (!user) throw Object.assign(new Error('No fue posible recuperar la cuenta.'), { status: 409 });
+    return { ...user, ...await sessions.issue(user.user_id, password_secret_ref) };
+  })());
+});
+
+router.post('/auth/logout', (req, res) => {
+  const token = sessions.bearer(req.get('Authorization'));
+  if (!token) return res.status(401).json({ error: 'Inicia sesión para continuar.' });
+  send(res, sessions.revoke(token).then(() => ({ success: true })));
+});
+
+router.post('/auth/account/nickname', sessions.requireSession, (req, res) => {
+  send(res, accountCompletion.setMissingNickname(req.authUserId, req.body?.nickname));
+});
+
+router.post('/auth/account/deletion-request', sessions.requireSession, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (process.env.ACCOUNT_DELETION_ENABLED !== 'true') {
+    return res.status(503).json({ error: 'La solicitud desde la app aún no está disponible. Usa la página de eliminación para solicitarla.' });
+  }
+  try {
+    return res.status(201).json(await accountDeletion.requestDeletion(req.authUserId));
+  } catch (error) {
+    console.error('[accountDeletion] No se pudo registrar la solicitud:', error);
+    return res.status(error.status || 500).json({
+      error: error.status ? error.message : 'No se pudo registrar la solicitud. Inténtalo más tarde.',
+    });
+  }
 });
 
 // POST /api/v1/antojados/auth/password-recovery/request

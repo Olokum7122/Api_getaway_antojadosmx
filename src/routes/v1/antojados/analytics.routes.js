@@ -54,6 +54,13 @@ router.get('/analytics/user-score', (req, res) => {
   send(res, svc.getUserScore(req.query));
 });
 
+// GET /api/v1/antojados/analytics/users?search=&limit=
+// Listado de cuentas de usuario con identidad legible (la UI no conoce user_id)
+router.get('/analytics/users', (req, res) => {
+  const limit = Math.min(200, parseInt(req.query.limit || 50, 10));
+  send(res, svc.getUserList({ ...req.query, limit }).then(data => ({ data, total: data.length })));
+});
+
 // GET /api/v1/antojados/analytics/user-summary?user_id=
 router.get('/analytics/user-summary', (req, res) => {
   const { user_id } = req.query;

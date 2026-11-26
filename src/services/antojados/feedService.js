@@ -25,11 +25,13 @@
  */
 
 const { getPool, sql } = require('./_shared');
+const { attachPublishedDetails } = require('./postHipercamposFeed');
+const { mapWardrobe } = require('./sponsorVestuarioFeed');
 
 const FEED_SCOPE_MAP = Object.freeze({
   'vas_ir':   { table: 'biz_posts',  channels: ['vas_ir'], type: 'biz' },
   'arre':     { table: 'biz_posts',  channels: ['arre'], type: 'biz' },
-  'pachanga': { table: 'soc_posts',  channels: ['pachanga', 'neta'], type: 'soc' },
+  'pachanga': { table: 'soc_posts',  channels: ['pachanga', 'neta', 'desma'], type: 'soc' },
   'barrio':   { table: 'soc_posts',  channels: ['barrio'], type: 'soc' },
   'que_pex':  { table: 'soc_posts',  channels: ['que_pex'], type: 'soc' },
   'desma':    { table: 'soc_posts',  channels: ['desma'], type: 'soc' },
@@ -54,6 +56,13 @@ async function getFeed({
   sponsor_id,
   biz_post_id,
   feed_type,
+  clasificacion_id,
+  portafolio_id,
+  evento_id,
+  post_channel,
+  interes_id,
+  clase_id,
+  capas = false,
 } = {}) {
   _validateFeedScope(feed_scope);
 
@@ -67,19 +76,32 @@ async function getFeed({
   const channel = channels[0];
 
   const cursorObj = _decodeCursor(cursor);
+  if (evento_id && cursor && (!cursorObj || ![0, 1, 2].includes(cursorObj.event_group))) {
+    throw Object.assign(new Error('Cursor de evento inválido'), { status: 400 });
+  }
   const normalizedCityCode = scope_level === 'ciudad' ? await _resolveCityCode(city_code) : city_code;
   const normalizedZoneCode = scope_level === 'zona' ? await _resolveZoneCode(zone_code) : zone_code;
   const ownerId = owner_id || sponsor_id || user_id;
 
   const rows = scope_level === 'zona' && normalizedZoneCode
-    ? await _fetchZoneFeedRows({ channel, takeExtra, zone_code: normalizedZoneCode, cursorObj, userId, ownerId, biz_post_id, popular })
-    : await _fetchFeedRows({ channel, takeExtra, scope_level: scope_level || 'mexico', city_code: normalizedCityCode, zone_code: normalizedZoneCode, cursorObj, userId, ownerId, biz_post_id, popular });
+    ? await _fetchZoneFeedRows({ channel, takeExtra, zone_code: normalizedZoneCode, cursorObj, userId, ownerId, biz_post_id, popular, clasificacion_id, portafolio_id, evento_id, post_channel, interes_id, clase_id, capas })
+    : await _fetchFeedRows({ channel, takeExtra, scope_level: scope_level || 'mexico', city_code: normalizedCityCode, zone_code: normalizedZoneCode, cursorObj, userId, ownerId, biz_post_id, popular, clasificacion_id, portafolio_id, evento_id, post_channel, interes_id, clase_id, capas });
 
   const hasMore = rows.length > limitNum;
-  const data = hasMore ? rows.slice(0, limitNum) : rows;
+  let data = hasMore ? rows.slice(0, limitNum) : rows;
+  if (process.env.AMX_POST_HIPERCAMPOS_ENABLED === 'true') data = await attachPublishedDetails(data);
+
+  // Que Pex recibe de Antojados SÓLO la referencia de origen y la media del
+  // motor. El documento editorial no se resuelve aquí ni se fusiona en la
+  // respuesta: el host pide su card a GET /editorial/publicaciones/:id/card.
 
   const nextCursor = data.length > 0
-    ? _encodeCursor({ created_at: data[data.length - 1].created_at, post_id: data[data.length - 1].id })
+    ? _encodeCursor({
+        created_at: data[data.length - 1].created_at,
+        post_id: data[data.length - 1].id,
+        score: popular ? (data[data.length - 1].rank_score ?? data[data.length - 1].hot_score) : null,
+        event_group: evento_id ? data[data.length - 1].event_group : null,
+      })
     : null;
 
   const geoFilterApplied = !!(normalizedCityCode || normalizedZoneCode);
@@ -101,10 +123,9 @@ async function getFeed({
   };
 }
 
-async function _fetchZoneFeedRows({ channel, takeExtra, zone_code, cursorObj, userId, ownerId, biz_post_id, popular }) {
-  const cityCodes = await _listCityCodesForZone(zone_code);
+async function _fetchZoneFeedRows({ channel, takeExtra, zone_code, cursorObj, userId, ownerId, biz_post_id, popular, clasificacion_id, portafolio_id, evento_id, post_channel, interes_id, clase_id, capas }) {  const cityCodes = await _listCityCodesForZone(zone_code);
   if (!cityCodes.length) {
-    return _fetchFeedRows({ channel, takeExtra, scope_level: 'zona', zone_code, cursorObj, userId, ownerId, biz_post_id, popular });
+    return _fetchFeedRows({ channel, takeExtra, scope_level: 'zona', zone_code, cursorObj, userId, ownerId, biz_post_id, popular, clasificacion_id, portafolio_id, evento_id, post_channel, interes_id, clase_id, capas });
   }
 
   const rowsByCity = await Promise.all(cityCodes.map((city_code) => _fetchFeedRows({
@@ -118,6 +139,13 @@ async function _fetchZoneFeedRows({ channel, takeExtra, zone_code, cursorObj, us
     ownerId,
     biz_post_id,
     popular,
+    clasificacion_id,
+    portafolio_id,
+    evento_id,
+    post_channel,
+    interes_id,
+    clase_id,
+    capas,
   })));
 
   const uniqueRows = new Map();
@@ -126,8 +154,9 @@ async function _fetchZoneFeedRows({ channel, takeExtra, zone_code, cursorObj, us
   }
 
   return Array.from(uniqueRows.values()).sort((left, right) => {
+    if (evento_id && left.event_group !== right.event_group) return left.event_group - right.event_group;
     if (popular) {
-      const scoreDiff = Number(right.engagement_score || 0) - Number(left.engagement_score || 0);
+      const scoreDiff = Number(right.rank_score ?? right.hot_score ?? 0) - Number(left.rank_score ?? left.hot_score ?? 0);
       if (scoreDiff) return scoreDiff;
     }
     const rightDate = right.created_at ? new Date(right.created_at).getTime() : 0;
@@ -137,7 +166,7 @@ async function _fetchZoneFeedRows({ channel, takeExtra, zone_code, cursorObj, us
   }).slice(0, takeExtra);
 }
 
-async function _fetchFeedRows({ channel, takeExtra, scope_level, city_code, zone_code, cursorObj, userId, ownerId, biz_post_id, popular }) {
+async function _fetchFeedRows({ channel, takeExtra, scope_level, city_code, zone_code, cursorObj, userId, ownerId, biz_post_id, popular, clasificacion_id, portafolio_id, evento_id, post_channel, interes_id, clase_id, capas }) {
   const req = (await getPool('antojados')).request()
     .input('channel', sql.NVarChar(30), channel)
     .input('limit', sql.Int, takeExtra)
@@ -149,14 +178,27 @@ async function _fetchFeedRows({ channel, takeExtra, scope_level, city_code, zone
   if (cursorObj) {
     req.input('cursor_created_at', sql.DateTime2(3), cursorObj.created_at);
     req.input('cursor_post_id', sql.NVarChar(64), cursorObj.post_id);
+    if (popular && cursorObj.score != null) req.input('cursor_score', sql.Decimal(18, 8), cursorObj.score);
   }
 
   if (userId) req.input('user_id', sql.NVarChar(64), userId);
   if (ownerId) req.input('owner_id', sql.NVarChar(64), ownerId);
   if (biz_post_id) req.input('post_id', sql.NVarChar(64), biz_post_id);
+  if (clasificacion_id) req.input('clasificacion_id', sql.Int, clasificacion_id);
+  if (portafolio_id != null) req.input('portafolio_id', sql.Int, portafolio_id);
+  if (post_channel != null) req.input('post_channel', sql.NVarChar(30), post_channel);
+  if (interes_id != null) req.input('interes_id', sql.Int, interes_id);
+  if (clase_id != null) req.input('clase_id', sql.Int, clase_id);
+  if (evento_id) {
+    req.input('evento_id', sql.NVarChar(64), evento_id);
+    if (cursorObj) req.input('cursor_event_group', sql.Int, cursorObj.event_group);
+  }
   if (popular) req.input('popular', sql.Bit, 1);
+  if (popular && userId) req.input('personalize', sql.Bit, 1);
 
-  const result = await req.execute('antojados_core.feed_get_feed');
+  const result = capas
+    ? await req.execute('antojados_core.feed_get_feed_capas')
+    : await req.execute('antojados_core.feed_get_feed');
   return result.recordset;
 }
 
@@ -214,7 +256,7 @@ async function _resolveZoneCode(zoneCode) {
 
 async function getFeedWithMedia(params) {
   const feed = await getFeed(params);
-  if (feed.data.length === 0) return feed;
+  if (feed.data.length === 0) return _injectSponsoredTile(feed, params);
 
   const scopeConfig = FEED_SCOPE_MAP[params.feed_scope];
   const type = scopeConfig.type;
@@ -240,6 +282,15 @@ async function getFeedWithMedia(params) {
     mediaReq.input(`id${i}`, sql.NVarChar(64), id);
   });
   const mediaResult = await mediaReq.query(mediaQuery);
+  const wardrobeByPost = new Map();
+  if (type === 'biz' && process.env.AMX_SPONSOR_VESTUARIO_ENABLED === 'true') {
+    const wardrobe = await pool.request()
+      .input('post_ids_json', sql.NVarChar(sql.MAX), JSON.stringify(postIds))
+      .execute('antojados_core.usp_sponsor_vestuario_feed');
+    for (const row of wardrobe.recordset) {
+      wardrobeByPost.set(row.post_id, mapWardrobe(row, row.post_id));
+    }
+  }
 
   const mediaByPost = {};
   for (const m of mediaResult.recordset) {
@@ -264,14 +315,91 @@ async function getFeedWithMedia(params) {
         user_id: post.owner_id,
         display_name: post.author_display_name || null,
         avatar_url: post.author_avatar_url || null,
+        username: post.author_username || null,
       };
       delete enriched.author_display_name;
       delete enriched.author_avatar_url;
+      delete enriched.author_username;
+    } else if (post.type === 'biz') {
+      enriched.author = {
+        user_id: null,
+        display_name: post.author_business_name || null,
+        avatar_url: null,
+        username: null,
+        business_name: post.author_business_name || null,
+      };
+      delete enriched.author_business_name;
     }
+
+    // Brand/SubBrand vive en BD (no en el post): siempre presente, vacío si no capturado
+    enriched.brand = {
+      nombre: post.brand_nombre || null,
+      giro: post.brand_giro || null,
+      descripcion: post.brand_descripcion || null,
+      clasificacion: post.brand_clasificacion || null,
+      logoUrl: post.brand_logo_url || null,
+    };
+    if (wardrobeByPost.has(post.id)) enriched.brand.vestuario = wardrobeByPost.get(post.id);
+    // El botón WhatsApp por post puede usar el número sin servicios de Contacto.
+    const servicios = post.brand_servicios ? String(post.brand_servicios).split(',').filter(Boolean) : [];
+    if (post.brand_whatsapp) {
+      enriched.brand.contacto = { whatsapp: post.brand_whatsapp, servicios };
+    }
+    delete enriched.brand_clasificacion;
+    delete enriched.brand_logo_url;
+    delete enriched.brand_whatsapp;
+    delete enriched.brand_servicios;
+    delete enriched.brand_nombre;
+    delete enriched.brand_giro;
+    delete enriched.brand_descripcion;
 
     return enriched;
   });
 
+  return _injectSponsoredTile(feed, params);
+}
+
+async function _injectSponsoredTile(feed, params) {
+  try {
+    // CONTRATO §10.6 — Los Tiles SOLO se montan en el canal Pachanga
+    // (stage usuario de pachanga): galería y carrusel de stage post.
+    // PROHIBIDO inyectar en Barrio, Vas Ir, Arre, Que Pex o Desma.
+    const allowedScopes = new Set(['pachanga']);
+    if (!allowedScopes.has(String(params.feed_scope || '').toLowerCase())) {
+      return feed;
+    }
+
+    const tilesService = require('./tiles.service');
+    const placementCode = params.biz_post_id ? 'POST_MEDIA_CAROUSEL_BOX' : 'GALLERY_MEDIA_BOX';
+    const selected = await tilesService.selectForPlacement({
+      placementCode,
+      viewerKey: params.user_id || params.userId || null,
+      feedScope: params.feed_scope,
+      cityCode: params.city_code,
+      contextPostId: params.biz_post_id || null,
+    });
+    if (!selected) return feed;
+    const synthetic = {
+      id: `tile:${selected.deliveryToken}`,
+      type: 'tile',
+      channel: params.feed_scope,
+      owner_id: null,
+      media_url: selected.mediaUrl,
+      media_type: 'image',
+      created_at: new Date().toISOString(),
+      sponsored_tile: selected,
+      views_count: 0, likes_count: 0, comments_count: 0, shares_count: 0, engagement_score: 0,
+    };
+    if (placementCode === 'POST_MEDIA_CAROUSEL_BOX' && feed.data[0]) {
+      feed.data[0].sponsored_media_box = selected;
+    } else {
+      feed.data.splice(Math.min(2, feed.data.length), 0, synthetic);
+    }
+    feed.meta = { ...feed.meta, sponsored_delivery: true };
+  } catch (error) {
+    // La publicidad es periférica: un fallo nunca debe bloquear el feed orgánico.
+    console.error('[feedService] sponsored tile selection:', error.message);
+  }
   return feed;
 }
 
@@ -291,6 +419,8 @@ function _decodeCursor(cursor) {
       return {
         created_at: new Date(parsed.created_at),
         post_id: String(parsed.post_id),
+        score: parsed.score != null && Number.isFinite(Number(parsed.score)) ? Number(parsed.score) : null,
+        event_group: Number.isInteger(parsed.event_group) ? parsed.event_group : null,
       };
     }
     return null;
@@ -299,10 +429,10 @@ function _decodeCursor(cursor) {
   }
 }
 
-function _encodeCursor({ created_at, post_id }) {
+function _encodeCursor({ created_at, post_id, score, event_group }) {
   if (!created_at || !post_id) return null;
   const dateStr = created_at instanceof Date ? created_at.toISOString() : String(created_at);
-  const json = JSON.stringify({ created_at: dateStr, post_id: String(post_id) });
+  const json = JSON.stringify({ created_at: dateStr, post_id: String(post_id), ...(score != null ? { score: Number(score) } : {}), ...(event_group != null ? { event_group } : {}) });
   return Buffer.from(json, 'utf-8').toString('base64');
 }
 

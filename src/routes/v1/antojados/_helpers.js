@@ -29,7 +29,8 @@ function parsePage(q) {
 function send(res, promise, status = 200) {
   promise
     .then(data => data != null ? res.status(status).json(data) : res.status(404).json({ error: 'not_found' }))
-    .catch(e  => res.status(e.status || 500).json({ error: e.message }));
+    .catch(e  => res.status(e.status || 500).json(
+      typeof e.code === 'string' && e.code.startsWith('ACCOUNT_') ? { error: e.message, code: e.code, ...(e.suspended_until ? { suspended_until: e.suspended_until } : {}) } : { error: e.message }));
 }
 
 module.exports = { parsePage, send };

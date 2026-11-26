@@ -1,28 +1,36 @@
 'use strict';
 /**
- * equipoResolver.js — Resolver de Equipo / Empleados (Biz Tenants)
- *
- * ══════════════════════════════════════════════════════════════════════════════
- * DOMINIO:      AntojadosMX — Equipo de Negocio (biz_tenants)
- * RESPONSABLE:  Gestión de perfiles, usuarios, invitaciones y asignaciones
- *               de tenants sponsor, con transacciones y SPs de antojados_core.
- *
- * NO HACE:
- *   - No maneja posts/feed (lo hacen postsResolver/bizResolver)
- *   - No maneja auth primario (lo hace authResolver)
- *
- * TABLAS QUE TOCA:
- *   antojados_core.biz_tenants                     → negocios/empresas
- *   antojados_core.biz_tenant_profiles             → perfiles de equipo
- *   antojados_core.biz_tenant_users                → usuarios de equipo
- *   antojados_core.biz_tenant_invitations          → invitaciones pendientes
- *   antojados_core.biz_tenant_user_components      → componentes de usuario
- *   antojados_core.sys_instancia                   → instancias del sistema
- *   antojados_core.auth_identities                 → identidades de usuarios
- *
- * REFERENCIAS:
- *   - equipoMapper.js, equipo.service.js
- * ══════════════════════════════════════════════════════════════════════════════
+ * ════════════════════════════════════════════════════════════════
+ * CONTRATO OPERACIONAL — CONFIGURACIÓN Y SEGURIDAD | ANTOJADOS API
+ * ────────────────────────────────────────────────────────────────
+ * DOMINIO:            Operaciones
+ * MODULE → AREA:      Operaciones → Configuración y Seguridad
+ * COMPONENT:          equipoResolver (Antojados API)
+ * ────────────────────────────────────────────────────────────────
+ * FUNCIONES:          - Resolver tenant por user_id
+ *                      - Listar perfiles y usuarios de instancia
+ *                      - Actualizar perfil / revocar usuario
+ *                      - Generar/redimir invitaciones
+ *                      - Asignaciones de permisos
+ *                      - Transferir Admin General
+ *                      - Solicitar/listar cambios de Admin General
+ * ────────────────────────────────────────────────────────────────
+ * ENTRADA:            - equipo.service (Antojados API)
+ * SALIDA:             - Registros de BD hacia service/mapper
+ * ────────────────────────────────────────────────────────────────
+ * SPs que consume:    - antojados_core.sp_biz_tenant_user_component_permissions_get_grid
+ *                      - antojados_core.sp_biz_tenant_user_component_permissions_replace
+ *                      - antojados_core.sp_biz_tenant_user_component_permissions_seed_admin_general
+ *                      - antojados_core.sp_biz_transferir_admin_general
+ * TABLAS:             - biz_tenants, biz_tenant_profiles,
+ *                      biz_tenant_users, biz_tenant_invitations,
+ *                      biz_tenant_user_components, sys_instancia,
+ *                      auth_identities,
+ *                      biz_tenant_admin_change_requests
+ * ────────────────────────────────────────────────────────────────
+ * TRANSVERSAL:        GT UI → GT API → Antojados API → Service →
+ *                      Resolver → SPs/Tablas
+ * ════════════════════════════════════════════════════════════════
  */
 const { getPool, sql } = require('./_shared');
 const { randomUUID } = require('crypto');

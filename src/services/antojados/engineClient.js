@@ -44,18 +44,66 @@
 
 const ENGINE_BASE = process.env.ME_MEDIA_BASE_URL || 'https://media.antojadosmx.mx';
 
-async function createMediaRequest({ sourceApp, sourceActorType, sourceActorId, targetContext, mediaType, externalContextId, clientReferenceId, processingProfileCode, watermarkProfileCode }) {
+/**
+ * Perfil de watermark que se declara en el alta.
+ * `antojados_default` es el único perfil que resuelve a un bitmap local
+ * (assets/watermark/bitmap.png); `sponsor_light` y `official_antojados` existen
+ * en me.watermark_profile pero con logo_storage_path nulo, así que declararlos
+ * hoy dejaría el variante sin marca.
+ */
+const WATERMARK_PROFILE_DEFAULT = process.env.ME_WATERMARK_PROFILE || 'antojados_default';
+
+/**
+ * Declaración de derechos de origen para contenido creado en Antojados.
+ * Mapea 1:1 contra los CHECK de me.media_rights_origin (03_TABLES.sql:29-36).
+ *
+ * engineWatermarkPolicy se declara EXPLÍCITAMENTE porque rightsService del motor
+ * envía 'skip' cuando no llega el valor, pisando la resolución por origin_type
+ * que hace me.sp_media_rights_origin_upsert. Sin este campo, todo el contenido
+ * de creadores queda registrado con política 'skip'.
+ */
+const RIGHTS_DEFAULT = {
+  originType: 'created_in_antojados',
+  originPlatform: 'antojados',
+  ownershipType: 'creator_owned',
+  rightsDeclaration: 'i_am_author',
+  licenseScope: 'platform_public',
+  rightsStatus: 'declared',
+  licenseType: 'user_generated',
+  allowPublicDisplay: true,
+  allowDownload: false,
+  allowShare: true,
+  allowRemix: false,
+  allowEngineWatermark: true,
+  isDemoContent: false,
+  originalWatermarkDetected: false,
+  engineWatermarkPolicy: 'apply',
+};
+
+/**
+ * Mapea mediaType de la app ('photo'|'video') al vocabulario del motor.
+ * El motor solo admite image|video|audio (ck_me_request_media_type).
+ */
+function toEngineMediaType(appType) {
+  if (appType === 'photo' || appType === 'image') return 'image';
+  if (appType === 'video') return 'video';
+  if (appType === 'audio') return 'audio';
+  return 'image';
+}
+
+async function createMediaRequest({ sourceApp, sourceActorType, sourceActorId, targetContext, mediaType, externalContextId, clientReferenceId, publishGroupId, processingProfileCode, watermarkProfileCode }) {
   const url = `${ENGINE_BASE}/api/media/requests`;
   const body = {
     sourceApp: sourceApp || 'antojados',
     sourceActorType: sourceActorType || 'user',
     sourceActorId,
     targetContext: targetContext || 'post',
-    mediaType: mediaType || 'image',
+    mediaType: toEngineMediaType(mediaType),
     externalContextId: externalContextId || null,
     clientReferenceId: clientReferenceId || null,
+    publishGroupId: publishGroupId || null,
     processingProfileCode: processingProfileCode || null,
-    watermarkProfileCode: watermarkProfileCode || null,
+    watermarkProfileCode: watermarkProfileCode || WATERMARK_PROFILE_DEFAULT,
   };
 
   const res = await fetch(url, {
@@ -72,16 +120,36 @@ async function createMediaRequest({ sourceApp, sourceActorType, sourceActorId, t
   return res.json(); // { mediaId, status, mediaType, createdAt }
 }
 
-async function registerRightsOrigin(mediaId, { originType, originPlatform, ownershipType, rightsStatus, isDemoContent, allowEngineWatermark } = {}) {
+async function registerRightsOrigin(mediaId, rights = {}) {
   const url = `${ENGINE_BASE}/api/media/${mediaId}/rights-origin`;
 
+  // Los undefined del llamador no deben borrar el default declarado.
+  const incoming = Object.fromEntries(
+    Object.entries(rights || {}).filter(([, value]) => value !== undefined),
+  );
+  const merged = { ...RIGHTS_DEFAULT, ...incoming };
+
   const body = {
-    originType: originType || 'unknown',
-    originPlatform: originPlatform || null,
-    ownershipType: ownershipType || 'unknown',
-    rightsStatus: rightsStatus || 'declared',
-    isDemoContent: isDemoContent || false,
-    allowEngineWatermark: allowEngineWatermark !== false,
+    originType: merged.originType || 'unknown',
+    originPlatform: merged.originPlatform || 'antojados',
+    originUrl: merged.originUrl || null,
+    originalAuthorName: merged.originalAuthorName || null,
+    originalAuthorHandle: merged.originalAuthorHandle || null,
+    originalWatermarkDetected: merged.originalWatermarkDetected === true,
+    engineWatermarkPolicy: merged.engineWatermarkPolicy || 'apply',
+    ownershipType: merged.ownershipType || 'unknown',
+    employmentGenerated: merged.employmentGenerated === true,
+    licenseScope: merged.licenseScope || 'platform_public',
+    rightsDeclaration: merged.rightsDeclaration || 'i_am_author',
+    rightsStatus: merged.rightsStatus || 'declared',
+    licenseType: merged.licenseType || 'user_generated',
+    isDemoContent: merged.isDemoContent === true,
+    demoDisclaimer: merged.demoDisclaimer || null,
+    allowPublicDisplay: merged.allowPublicDisplay !== false,
+    allowDownload: merged.allowDownload === true,
+    allowShare: merged.allowShare !== false,
+    allowRemix: merged.allowRemix === true,
+    allowEngineWatermark: merged.allowEngineWatermark !== false,
   };
 
   const res = await fetch(url, {
@@ -143,10 +211,24 @@ async function getMediaInfo(mediaId) {
   return res.json();
 }
 
+async function cancelMediaRequest(mediaId, reason) {
+  const res = await fetch(`${ENGINE_BASE}/api/media/${mediaId}/cancel`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  if (!res.ok) throw new Error(`[engineClient] cancelMediaRequest failed (${res.status})`);
+  return res.json();
+}
+
 module.exports = {
   createMediaRequest,
   registerRightsOrigin,
   uploadOriginal,
   getReadyPayload,
   getMediaInfo,
+  cancelMediaRequest,
+  toEngineMediaType,
+  RIGHTS_DEFAULT,
+  WATERMARK_PROFILE_DEFAULT,
 };

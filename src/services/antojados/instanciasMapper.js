@@ -19,7 +19,10 @@ function mapInstanceInfo(raw) {
   if (!raw?.instance_id) {
     throw new Error(`instanciasMapper.mapInstanceInfo: instance_id faltante — ${JSON.stringify(raw)}`);
   }
-  return raw;
+  return {
+    ...raw,
+    status: raw.status || raw.instance_status || null,
+  };
 }
 
 module.exports = { mapInstanceInfo };

@@ -33,6 +33,8 @@ async function listTenants({ limit = 50, offset = 0 } = {}) {
       SELECT
         i.instance_id,
         i.status,
+        i.status AS instance_status,
+        t.status AS tenant_status,
         i.cuenta_id,
         i.created_at,
         i.updated_at,
@@ -41,10 +43,22 @@ async function listTenants({ limit = 50, offset = 0 } = {}) {
         t.biz_type,
         t.city_code,
         t.phone,
-        t.billing_email
+        t.billing_email,
+        own.display_name AS owner_name,
+        own.username AS owner_username,
+        COALESCE(NULLIF(t.billing_email, ''), inv.invitee_email, rec.delivery_target_masked) AS contact_email,
+        sb.brand AS brand_name
       FROM antojados_core.sys_instancia i
       LEFT JOIN antojados_core.biz_tenants t
         ON i.__SPONSOR_BIZ_COL__ = t.id
+      LEFT JOIN antojados_core.auth_identities own ON own.user_id = i.cuenta_id
+      LEFT JOIN antojados_core.biz_sponsor_brand sb ON sb.instance_id = i.instance_id
+      OUTER APPLY (SELECT TOP 1 x.invitee_email FROM antojados_core.biz_tenant_invitations x
+                   WHERE x.instance_id = i.instance_id AND x.invitee_email IS NOT NULL
+                   ORDER BY x.created_at DESC) inv
+      OUTER APPLY (SELECT TOP 1 r.delivery_target_masked FROM antojados_core.auth_password_recovery r
+                   WHERE r.user_id = i.cuenta_id AND r.delivery_target_masked IS NOT NULL
+                   ORDER BY r.created_at DESC) rec
       WHERE i.instance_type = @instanceType
       ORDER BY i.created_at DESC
       OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY

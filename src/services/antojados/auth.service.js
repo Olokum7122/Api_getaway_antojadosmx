@@ -26,12 +26,12 @@
 const authResolver = require('./authResolver');
 const { mapLoginUser, mapProfile } = require('./authMapper');
 
-async function registerUser(payload) {
-  return authResolver.registerUser(payload);
+async function registerUser(payload, meta) {
+  return authResolver.registerUser(payload, meta);
 }
 
-async function registerEmployeeWithInvite(payload) {
-  return authResolver.registerEmployeeWithInvite(payload);
+async function registerEmployeeWithInvite(payload, meta) {
+  return authResolver.registerEmployeeWithInvite(payload, meta);
 }
 
 async function loginUser(payload) {

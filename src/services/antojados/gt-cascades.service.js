@@ -25,6 +25,10 @@ async function getInstanceCascade(instanceId) {
   return mapInstanceCascade(await gtCascadesResolver.getInstanceCascade(instanceId), { mapInstance, mapDimensionLocation, mapSubDimensionLocation });
 }
 
+async function updateSponsorLocations(instanceId, details) {
+  return gtCascadesResolver.updateSponsorLocations(instanceId, details);
+}
+
 async function getSponsorCascade(sponsorBizId) {
   return getInstanceCascade(await gtCascadesResolver.getSponsorCascade(sponsorBizId));
 }
@@ -57,6 +61,7 @@ module.exports = {
   listInstances,
   getInstance,
   getInstanceCascade,
+  updateSponsorLocations,
   getSponsorCascade,
   getUserCascade,
   listReusableCascades,

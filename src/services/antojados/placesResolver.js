@@ -33,7 +33,7 @@ async function listPlaces({ city_code, category, limit, offset }) {
     .input('limit', sql.Int, limit)
     .input('offset', sql.Int, offset);
   const result = await req.query(`
-    SELECT p.id, p.name, p.category, p.city_code, p.address,
+    SELECT p.place_id AS id, p.name, p.category, p.city_code, p.address,
            p.lat, p.lng, p.avg_rating, p.post_count, p.verified
     FROM antojados_core.soc_places p
     WHERE p.status = 'active'

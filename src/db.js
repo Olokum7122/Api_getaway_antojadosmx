@@ -4,29 +4,18 @@
  *
  * ══════════════════════════════════════════════════════════════════════════════
  * DOMINIO:      Infraestructura — Conexiones a bases de datos SQL Server
- * RESPONSABLE:  Administrar 5 pools de conexión (GT_APP, GT_ANALYTICS,
- *               GT_INTEGRATION, GT_ANTOJADOS, GT_EXPLORER_APP) y
- *               exponerlos mediante getPool(name).
- *
- * NO HACE:
- *   - No implementa lógica de negocio
- *   - No define schemas ni modelos de datos
- *   - No migra esquemas
+ * RESPONSABLE:  Administrar 4 pools de conexión (GT_APP, GT_ANALYTICS,
+ *               GT_INTEGRATION, GT_ANTOJADOS) y exponerlos mediante getPool(name).
  *
  * POOLS:
  *   getPool('antojados')   → antojados_core (biz_posts, soc_posts, etc.)
  *   getPool('integration') → integración analítica (eventos, ingesta)
  *   getPool('analytics')   → datos analíticos (reportes, dashboards)
- *   getPool('explorerApp') → ATLX_EXPLORER_APP
  *   getPool() default      → GT_APP (pool genérico)
  *
  * REGLAS:
  *   - Feed de AntojadosMX usa getPool('antojados') exclusivamente.
  *   - Eventos analíticos (likes, views) usan getPool('integration').
- *
- * REFERENCIAS:
- *   - antojadosmx/docs/feed.md (Sección 11: dependencias de pool)
- *   - apps-antojados/Api_getaway_antojadosmx/.env (config de pools)
  * ══════════════════════════════════════════════════════════════════════════════
  */
 require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
@@ -49,7 +38,7 @@ function poolConfig(server, port, database, user, password, trustCert) {
   };
 }
 
-let poolApp, poolAnalytics, poolIntegration, poolAntojados, poolExplorerApp;
+let poolApp, poolAnalytics, poolIntegration, poolAntojados;
 
 async function connectAll() {
   poolApp = await new sql.ConnectionPool(
@@ -96,26 +85,13 @@ async function connectAll() {
     )
   ).connect();
 
-    // Explorer App comparte servidor y credenciales con Antojados, apunta a DB distinta
-  poolExplorerApp = await new sql.ConnectionPool(
-    poolConfig(
-      process.env.GT_EXPLORER_APP_SERVER || process.env.GT_ANTOJADOS_SERVER,
-      process.env.GT_EXPLORER_APP_PORT || process.env.GT_ANTOJADOS_PORT || 1433,
-      process.env.GT_EXPLORER_APP_NAME || 'ATLX_EXPLORER_APP',
-      process.env.GT_EXPLORER_APP_USER || process.env.GT_ANTOJADOS_USER || 'sa',
-      process.env.GT_EXPLORER_APP_PASS || process.env.GT_ANTOJADOS_PASS,
-      process.env.GT_EXPLORER_APP_TRUST_CERT || process.env.GT_ANTOJADOS_TRUST_CERT
-    )
-  ).connect();
-
-  console.log('[db] Pools conectados: GT_APP, GT_ANALYTICS, GT_INTEGRATION, GT_ANTOJADOS, GT_EXPLORER_APP');
+  console.log('[db] Pools conectados: GT_APP, GT_ANALYTICS, GT_INTEGRATION, GT_ANTOJADOS');
 }
 
 function getPool(name) {
   if (name === 'analytics') return poolAnalytics;
   if (name === 'integration') return poolIntegration;
   if (name === 'antojados') return poolAntojados;
-  if (name === 'explorerApp') return poolExplorerApp;
   return poolApp;
 }
 

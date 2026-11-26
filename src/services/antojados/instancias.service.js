@@ -24,6 +24,9 @@ async function getInstanceInfo(payload) {
 
 async function transitarInstancia(payload) {
   const { instance_id, status, actor_user_id } = payload;
+  console.warn('[instancias.service] Legacy transitarInstancia called for instance', instance_id, 'status', status);
+  // DEPRECATED: This service exposes legacy direct instance transitions.
+  // Canonical eFirma flows should update sys_instancia.status internally.
   const result = await instanciasResolver.transitarInstanciaSP({ instance_id, status });
   // Notificación best-effort
   try {

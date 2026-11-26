@@ -26,7 +26,14 @@
  */
 
 const { getPool, sql, randomUUID } = require('./_shared');
-const { assertRegistrationAvailable, getRegistrationRequest } = require('./authRegistrationShared');
+const {
+  assertRegistrationAvailable,
+  getRegistrationRequest,
+  ensureConsentSchema,
+  normalizePrivacyConsent,
+  normalizeMarketingOptIn,
+  writeConsentAudit,
+} = require('./authRegistrationShared');
 
 async function registerSponsorUser({
   user_id,
@@ -39,8 +46,16 @@ async function registerSponsorUser({
   business_name,
   biz_type,
   phone,
-}) {
+  marketing_opt_in,
+  privacy_policy_accepted,
+  privacy_policy_version,
+}, meta = {}) {
   const effective_user_id = String(user_id || randomUUID()).trim();
+  const marketingOptIn = normalizeMarketingOptIn(marketing_opt_in);
+  const consent = normalizePrivacyConsent({
+    privacy_policy_accepted,
+    privacy_policy_version,
+  });
 
   await assertRegistrationAvailable({
     request: getRegistrationRequest(),
@@ -72,14 +87,16 @@ async function registerSponsorUser({
       .input('deviceId', sql.NVarChar(64), device_id || null)
       .input('passwordSecretRef', sql.NVarChar(200), password_secret_ref || null)
       .input('phoneE164', sql.NVarChar(25), sponsor_phone_e164)
+      .input('marketingOptIn', sql.Bit, marketingOptIn ? 1 : 0)
       .query(`
         INSERT INTO antojados_core.auth_identities
           (user_id, email_hash, display_name, username, city_code, device_id_first,
-           password_secret_ref, phone_e164,
+           password_secret_ref, phone_e164, marketing_opt_in, marketing_opt_in_at,
            status, created_at, updated_at)
         VALUES
           (@user_id, @emailHash, @displayName, @username, @cityCode, @deviceId,
-           @passwordSecretRef, @phoneE164,
+           @passwordSecretRef, @phoneE164, @marketingOptIn,
+           CASE WHEN @marketingOptIn = 1 THEN SYSUTCDATETIME() ELSE NULL END,
            'active', SYSUTCDATETIME(), SYSUTCDATETIME())
       `);
     if ((authInsertResult.rowsAffected?.[0] || 0) !== 1) {
@@ -130,6 +147,18 @@ async function registerSponsorUser({
       throw new Error('registerSponsorUser: no fue posible crear biz_tenant_users owner.');
     }
 
+    // Evidencia del consentimiento, en la misma transacción del alta sponsor.
+    await writeConsentAudit({
+      request: new sql.Request(tr),
+      user_id: effective_user_id,
+      instance_type: 'sponsor',
+      flow: 'register_sponsor',
+      consent,
+      marketing_opt_in: marketingOptIn,
+      ip_address: meta.ip_address,
+      user_agent: meta.user_agent,
+    });
+
     await tr.commit();
     return {
       user_id: effective_user_id,
@@ -156,8 +185,18 @@ async function registerEmployeeWithInvite({
   device_id,
   password_secret_ref,
   invite_code,
-}) {
+  marketing_opt_in,
+  privacy_policy_accepted,
+  privacy_policy_version,
+}, meta = {}) {
   const effective_user_id = String(user_id || randomUUID()).trim();
+  const marketingOptIn = normalizeMarketingOptIn(marketing_opt_in);
+  const consent = normalizePrivacyConsent({
+    privacy_policy_accepted,
+    privacy_policy_version,
+  });
+  // Este flujo no pasa por authResolver.registerUser: garantiza el esquema aquí.
+  await ensureConsentSchema(getPool('antojados').request());
   const pool = getPool('antojados');
   const tr = new sql.Transaction(pool);
 
@@ -199,14 +238,16 @@ async function registerEmployeeWithInvite({
       .input('cityCode', sql.NVarChar(30), city_code || null)
       .input('deviceId', sql.NVarChar(64), device_id || null)
       .input('passwordSecretRef', sql.NVarChar(200), password_secret_ref || null)
+      .input('marketingOptIn', sql.Bit, marketingOptIn ? 1 : 0)
       .query(`
         INSERT INTO antojados_core.auth_identities
           (user_id, email_hash, display_name, city_code, device_id_first,
-           password_secret_ref,
+           password_secret_ref, marketing_opt_in, marketing_opt_in_at,
            status, created_at, updated_at)
         VALUES
           (@user_id, @emailHash, @displayName, @cityCode, @deviceId,
-           @passwordSecretRef,
+           @passwordSecretRef, @marketingOptIn,
+           CASE WHEN @marketingOptIn = 1 THEN SYSUTCDATETIME() ELSE NULL END,
            'active', SYSUTCDATETIME(), SYSUTCDATETIME())
       `);
 
@@ -263,6 +304,18 @@ async function registerEmployeeWithInvite({
     if ((redeemResult.rowsAffected?.[0] || 0) !== 1) {
       throw Object.assign(new Error('No fue posible redimir la invitación.'), { status: 409 });
     }
+
+    // Evidencia del consentimiento, en la misma transacción del alta empleado.
+    await writeConsentAudit({
+      request: new sql.Request(tr),
+      user_id: effective_user_id,
+      instance_type: 'employee',
+      flow: 'register_employee',
+      consent,
+      marketing_opt_in: marketingOptIn,
+      ip_address: meta.ip_address,
+      user_agent: meta.user_agent,
+    });
 
     await tr.commit();
     return {

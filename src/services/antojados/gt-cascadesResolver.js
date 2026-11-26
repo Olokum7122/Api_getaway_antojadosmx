@@ -70,6 +70,12 @@ async function getInstanceCascade(instanceId) {
     .query(`
       SELECT
         COALESCE(c.checked_location_id, t.template_location_id) AS location_id,
+        t.template_location_id,
+        c.checked_location_id,
+        t.control_mode,
+        c.is_checked,
+        c.visible_override,
+        c.enabled_override,
         @instanceId AS instance_id,
         t.root_dimension_id AS root_location_id,
         t.parent_dimension_id AS parent_location_id,
@@ -133,6 +139,28 @@ async function getInstanceCascade(instanceId) {
     dimension_locations: dimensionResult.recordset,
     sub_dimension_locations: subDimensionResult.recordset,
   };
+}
+
+async function updateSponsorLocations(instanceId, details) {
+  if (!instanceId) throw Object.assign(new Error('instanceId requerido'), { status: 400 });
+  if (!Array.isArray(details) || !details.length || details.some(row =>
+    !row || typeof row.template_location_id !== 'string' || !row.template_location_id.trim() || row.template_location_id.length > 64 ||
+    typeof row.visible !== 'boolean' || typeof row.enabled !== 'boolean'
+  ) || new Set(details.map(row => row.template_location_id)).size !== details.length) {
+    throw Object.assign(new Error('Se requieren operables con identificador y estados booleanos.'), { status: 400 });
+  }
+  try {
+    const result = await getPool('antojados').request()
+      .input('instance_id', sql.NVarChar(64), instanceId)
+      .input('details', sql.NVarChar(sql.MAX), JSON.stringify(details))
+      .execute('antojados_core.sp_sys_sponsor_checked_update');
+    if (!result.recordset?.[0]) throw new Error('No se recibió el resultado de actualización de operables.');
+    return result.recordset[0];
+  } catch (error) {
+    if ([52300, 52301, 52302, 52304].includes(Number(error.number))) error.status = 400;
+    if (Number(error.number) === 52303) error.status = 404;
+    throw error;
+  }
 }
 
 async function getSponsorCascade(sponsorBizId) {
@@ -322,6 +350,7 @@ module.exports = {
   listInstances,
   getInstance,
   getInstanceCascade,
+  updateSponsorLocations,
   getSponsorCascade,
   getUserCascade,
   listReusableCascades,

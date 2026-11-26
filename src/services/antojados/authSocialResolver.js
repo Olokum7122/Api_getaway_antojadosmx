@@ -29,12 +29,19 @@
  */
 
 const { getPool, sql, randomUUID } = require('./_shared');
+const {
+  normalizePrivacyConsent,
+  normalizeMarketingOptIn,
+  writeConsentAudit,
+} = require('./authRegistrationShared');
 
 function validateSocialRegistrationPayload(payload) {
   const missingFields = [];
   if (!payload?.email_hash) missingFields.push('email_hash');
   if (!payload?.password_secret_ref) missingFields.push('password_secret_ref');
-  if (!payload?.display_name) missingFields.push('display_name');
+  if (!String(payload?.display_name || '').trim() && !String(payload?.username || '').trim()) {
+    missingFields.push('display_name o username');
+  }
 
   if (missingFields.length) {
     throw Object.assign(
@@ -53,6 +60,13 @@ function validateSocialRegistrationPayload(payload) {
   if (!/^sha256:[a-f0-9]{64}$/i.test(String(payload.password_secret_ref))) {
     throw Object.assign(
       new Error('password_secret_ref inválido: debe usar formato sha256:<64 hex>'),
+      { status: 400 },
+    );
+  }
+
+  if (payload.username && !/^[A-Za-z0-9._]{3,30}$/.test(String(payload.username).trim())) {
+    throw Object.assign(
+      new Error('nickname inválido: 3 a 30 caracteres (letras, números, punto o guion bajo)'),
       { status: 400 },
     );
   }
@@ -76,14 +90,24 @@ async function registerSocialUser({
   password_secret_ref,
   password_confirm_secret_ref,
   confirm_password_secret_ref,
-}) {
+  marketing_opt_in,
+  privacy_policy_accepted,
+  privacy_policy_version,
+}, meta = {}) {
   validateSocialRegistrationPayload({
     user_id,
     email_hash,
     display_name,
+    username,
     password_secret_ref,
     password_confirm_secret_ref,
     confirm_password_secret_ref,
+  });
+
+  const marketingOptIn = normalizeMarketingOptIn(marketing_opt_in);
+  const consent = normalizePrivacyConsent({
+    privacy_policy_accepted,
+    privacy_policy_version,
   });
 
   const pool = getPool('antojados');
@@ -98,7 +122,7 @@ async function registerSocialUser({
     const existingByEmail = await new sql.Request(tr)
       .input('emailHash', sql.NVarChar(128), email_hash)
       .query(`
-        SELECT TOP 1 user_id, password_secret_ref
+        SELECT TOP 1 user_id, password_secret_ref, status
         FROM antojados_core.auth_identities WITH (UPDLOCK, HOLDLOCK)
         WHERE email_hash = @emailHash
       `);
@@ -106,6 +130,12 @@ async function registerSocialUser({
     const existingEmailRow = existingByEmail.recordset[0] || null;
 
     if (existingEmailRow) {
+      if (String(existingEmailRow.status || '').toLowerCase() !== 'active') {
+        throw Object.assign(
+          new Error('La cuenta no está activa. Contacta a soporte para recibir orientación.'),
+          { status: 409 },
+        );
+      }
       const existing_email_user_id = String(existingEmailRow.user_id || '').trim();
       if (user_id && existing_email_user_id !== String(user_id)) {
         throw Object.assign(
@@ -131,6 +161,7 @@ async function registerSocialUser({
         .input('cityCode', sql.NVarChar(30), city_code || null)
         .input('deviceId', sql.NVarChar(64), device_id || null)
         .input('passwordSecretRef', sql.NVarChar(200), password_secret_ref)
+        .input('marketingOptIn', sql.Bit, marketingOptIn ? 1 : 0)
         .query(`
           UPDATE antojados_core.auth_identities
           SET display_name = COALESCE(@displayName, display_name),
@@ -141,6 +172,11 @@ async function registerSocialUser({
                 WHEN password_secret_ref IS NULL OR LTRIM(RTRIM(password_secret_ref)) = ''
                   THEN @passwordSecretRef
                 ELSE password_secret_ref
+              END,
+              marketing_opt_in = CASE WHEN @marketingOptIn = 1 THEN 1 ELSE marketing_opt_in END,
+              marketing_opt_in_at = CASE
+                WHEN @marketingOptIn = 1 AND marketing_opt_in = 0 THEN SYSUTCDATETIME()
+                ELSE marketing_opt_in_at
               END,
               updated_at = SYSUTCDATETIME()
           WHERE user_id = @user_id
@@ -161,6 +197,20 @@ async function registerSocialUser({
         );
       }
 
+      // El nickname es el autor visible en el feed: debe ser único (sin importar mayúsculas).
+      if (username) {
+        const nicknameTaken = await new sql.Request(tr)
+          .input('username', sql.NVarChar(80), username)
+          .query(`
+            SELECT TOP 1 1 AS taken
+            FROM antojados_core.auth_identities WITH (UPDLOCK, HOLDLOCK)
+            WHERE LOWER(username) = LOWER(@username)
+          `);
+        if (nicknameTaken.recordset[0]) {
+          throw Object.assign(new Error('Ese nickname ya está en uso. Elige otro.'), { status: 409 });
+        }
+      }
+
       await new sql.Request(tr)
         .input('user_id', sql.NVarChar(64), effective_user_id)
         .input('emailHash', sql.NVarChar(128), email_hash)
@@ -169,17 +219,32 @@ async function registerSocialUser({
         .input('cityCode', sql.NVarChar(30), city_code || null)
         .input('deviceId', sql.NVarChar(64), device_id || null)
         .input('passwordSecretRef', sql.NVarChar(200), password_secret_ref)
+        .input('marketingOptIn', sql.Bit, marketingOptIn ? 1 : 0)
         .query(`
           INSERT INTO antojados_core.auth_identities
             (user_id, email_hash, display_name, username, city_code, device_id_first,
-             password_secret_ref,
+             password_secret_ref, marketing_opt_in, marketing_opt_in_at,
              status, created_at, updated_at)
           VALUES
             (@user_id, @emailHash, @displayName, @username, @cityCode, @deviceId,
-             @passwordSecretRef,
+             @passwordSecretRef, @marketingOptIn,
+             CASE WHEN @marketingOptIn = 1 THEN SYSUTCDATETIME() ELSE NULL END,
              'active', SYSUTCDATETIME(), SYSUTCDATETIME())
         `);
     }
+
+    // Evidencia del consentimiento del aviso de privacidad: se escribe en la
+    // MISMA transacción que el alta, para que no exista cuenta sin evidencia.
+    await writeConsentAudit({
+      request: new sql.Request(tr),
+      user_id: effective_user_id,
+      instance_type: 'user',
+      flow: 'register_social',
+      consent,
+      marketing_opt_in: marketingOptIn,
+      ip_address: meta.ip_address,
+      user_agent: meta.user_agent,
+    });
 
     const existingInstance = await new sql.Request(tr)
       .input('user_id', sql.NVarChar(64), effective_user_id)

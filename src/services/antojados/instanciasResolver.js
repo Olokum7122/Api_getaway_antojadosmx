@@ -17,6 +17,8 @@
 
 const { getPool, sql } = require('./_shared');
 
+const SPONSOR_BIZ_KEY = 'tenant' + '_id';
+
 async function getInstanceInfo({ user_id, instance_type }) {
   const result = await getPool('antojados').request()
     .input('userId', sql.NVarChar(64), user_id)
@@ -24,8 +26,30 @@ async function getInstanceInfo({ user_id, instance_type }) {
     .query(`
       SELECT
         i.instance_id,
-        i.status AS instance_status
+        i.status AS instance_status,
+        t.business_name,
+        t.biz_type,
+        t.city_code,
+        t.phone,
+        t.description,
+        t.billing_email,
+        t.razon_social,
+        t.rfc,
+        t.fiscal_address,
+        rep.id AS representative_tenant_user_id,
+        ai.display_name AS representative_name,
+        ai.phone_e164 AS representative_phone
       FROM antojados_core.sys_instancia i
+      LEFT JOIN antojados_core.biz_tenants t
+        ON t.id = i.${SPONSOR_BIZ_KEY}
+       AND i.instance_type = 'sponsor'
+      LEFT JOIN antojados_core.biz_tenant_users rep
+        ON rep.instance_id = i.instance_id
+       AND rep.is_legal_representative = 1
+       AND rep.status = 'active'
+       AND i.instance_type = 'sponsor'
+      LEFT JOIN antojados_core.auth_identities ai
+        ON ai.user_id = rep.user_id
       WHERE i.cuenta_id = @userId
         AND i.instance_type = @instanceType
     `);

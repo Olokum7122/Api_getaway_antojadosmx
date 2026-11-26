@@ -31,11 +31,13 @@ router.get('/instancias/me/info', (req, res) => {
 
 // POST /api/v1/antojados/instancias/:id/transitar
 // Body: { status: string, actor_user_id?: string }
-// Cambia el status de sys_instancia y dispara efectos secundarios.
+// DEPRECATED: Direct status transitions are legacy. Prefer canonical eFirma
+// endpoints (/efirma/*) to update sys_instancia.status for sponsor lifecycle.
 router.post('/instancias/:id/transitar', (req, res) => {
   const { id } = req.params;
   const { status, actor_user_id } = req.body || {};
   if (!status) return res.status(400).json({ error: 'status es requerido' });
+  res.setHeader('Warning', '299 - Direct instance transition endpoint is deprecated; use /efirma/* instead.')
   send(res, svc.transitarInstancia({ instance_id: id, status, actor_user_id }));
 });
 

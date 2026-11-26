@@ -25,6 +25,7 @@ const {
   mapEngagementList,
   mapPlaceScoreList,
   mapUserScore,
+  mapUserSummaryList,
   mapUserSummary,
   mapTenantSummaryList,
   mapSponsorMetricsList,
@@ -36,11 +37,19 @@ async function getEngagement(payload) {
 }
 
 async function getPlaceScores(payload) {
-  return mapPlaceScoreList(await analyticsResolver.getPlaceScores(payload));
+  const rows = mapPlaceScoreList(await analyticsResolver.getPlaceScores(payload));
+  const real = rows.filter((r) => !String(r.place_id || '').startsWith('smoke-'));
+  const enriched = await analyticsResolver.enrichPlaceScores(real);
+  if (enriched.length) return enriched;
+  return analyticsResolver.getLivePlaceRanking(payload);
 }
 
 async function getUserScore(payload) {
   return mapUserScore(await analyticsResolver.getUserScore(payload));
+}
+
+async function getUserList(payload) {
+  return mapUserSummaryList(await analyticsResolver.getUserList(payload));
 }
 
 async function getUserSummary(payload) {
@@ -63,6 +72,7 @@ module.exports = {
   getEngagement,
   getPlaceScores,
   getUserScore,
+  getUserList,
   getUserSummary,
   getTenantSummary,
   getSponsorMetrics,

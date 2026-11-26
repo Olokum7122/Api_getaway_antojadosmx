@@ -29,10 +29,11 @@
 const { getPool, sql } = require('./_shared');
 const { normalizeScopeFilter } = require('./_scope');
 
-async function getEngagement({ id, city_code, year, month }) {
+async function getEngagement({ place_id, city_code, year, month }) {
   const scope = normalizeScopeFilter(arguments[0] || {});
   const result = await getPool('analytics').request()
-    .input('id', sql.NVarChar(64), id || null)
+    // Contrato real de usp_api_engagement_v2: @place_id (no @id). Verificado en sys.parameters.
+    .input('place_id', sql.NVarChar(64), place_id || null)
     .input('scope_level', sql.NVarChar(20), scope.scope_level || null)
     .input('scope_code', sql.NVarChar(64), scope.scope_code || null)
     .input('city_code', sql.NVarChar(30), scope.city_code_legacy || null)
@@ -57,6 +58,64 @@ async function getPlaceScores(payload) {
   return result.recordset;
 }
 
+// Nombre y metricas del lugar viven en soc_places (BD app); el SP de analytics
+// solo devuelve place_id. Se agregan campos sin quitar ninguno de los existentes.
+async function enrichPlaceScores(rows) {
+  if (!rows.length) return [];
+  const req = (await getPool('antojados')).request();
+  const names = rows.map((r, i) => { req.input(`p${i}`, sql.NVarChar(64), String(r.place_id)); return `@p${i}`; });
+  const result = await req.query(`
+    SELECT place_id, name, category, avg_rating, post_count, verified, saves_count
+    FROM antojados_core.soc_places WHERE place_id IN (${names.join(',')})`);
+  const byId = new Map(result.recordset.map((p) => [p.place_id, p]));
+  return rows
+    .filter((r) => byId.has(String(r.place_id)))
+    .map((r) => {
+      const p = byId.get(String(r.place_id));
+      return {
+        ...r,
+        id: r.place_id,
+        place_name: p.name,
+        category: r.category || p.category,
+        rank_position: r.rank_in_city,
+        avg_rating: Number(p.avg_rating || 0),
+        post_count: Number(p.post_count || 0),
+        verified_visit_count: p.verified ? 1 : 0,
+        saves_count: Number(p.saves_count || 0),
+      };
+    });
+}
+
+// Respaldo mientras food_place_score_pmonth no tenga datos reales: ranking en
+// vivo con lo que ya miden los lugares (rating, posts publicados, guardados).
+async function getLivePlaceRanking(payload) {
+  const { category, limit } = payload;
+  const scope = normalizeScopeFilter(payload);
+  const city = scope.scope_level === 'ciudad' ? scope.scope_code : (scope.city_code_legacy || null);
+  const result = await (await getPool('antojados')).request()
+    .input('city', sql.NVarChar(30), city || null)
+    .input('category', sql.NVarChar(80), category || null)
+    .input('limit', sql.Int, limit)
+    .query(`
+      SELECT TOP (@limit) place_id, name, category, city_code, zone_code, avg_rating, post_count, verified, saves_count,
+             CAST(avg_rating * 4.0 + LOG(post_count + 1) * 2.0 + LOG(saves_count + 1) * 2.0 AS FLOAT) AS score
+      FROM antojados_core.soc_places
+      WHERE status = 'active' AND place_id NOT LIKE 'smoke-%'
+        AND (@city IS NULL OR city_code = @city)
+        AND (@category IS NULL OR category = @category)
+      ORDER BY score DESC, post_count DESC, name ASC`);
+  const year = new Date().getFullYear();
+  const month = new Date().getMonth() + 1;
+  return result.recordset.map((p, i) => ({
+    id: p.place_id, place_id: p.place_id, place_name: p.name, category: p.category,
+    city_code: p.city_code, zone_code: p.zone_code, score: p.score,
+    rank_in_city: i + 1, rank_in_category: i + 1, rank_position: i + 1,
+    avg_rating: Number(p.avg_rating || 0), post_count: Number(p.post_count || 0),
+    verified_visit_count: p.verified ? 1 : 0, saves_count: Number(p.saves_count || 0),
+    period_year: year, period_month: month,
+  }));
+}
+
 async function getUserScore({ user_id, year, month }) {
   const now = new Date();
   const y = parseInt(year || now.getFullYear(), 10);
@@ -75,6 +134,30 @@ async function getUserScore({ user_id, year, month }) {
       WHERE user_id = @userId AND period_year = @year AND period_month = @month
   `);
   return result.recordset[0] || null;
+}
+
+async function getUserList(payload) {
+  const { search } = payload || {};
+  const term = String(search || '').trim();
+  const rawLimit = parseInt(payload?.limit, 10);
+  const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 200) : 50;
+  const result = await getPool('analytics').request()
+    .input('limit', sql.Int, limit)
+    .input('search', sql.NVarChar(120), term || null)
+    .query(`
+      SELECT TOP (@limit)
+             user_id, display_name, username, city_code, avatar_url,
+             reputation_level, verified_reviewer,
+             period_year, period_month,
+             posts_total, followers_total, engagement_score
+      FROM gt_antojados.analytics_antojados_user_summary
+      WHERE @search IS NULL
+         OR display_name LIKE CHAR(37) + @search + CHAR(37)
+         OR username     LIKE CHAR(37) + @search + CHAR(37)
+         OR user_id      LIKE CHAR(37) + @search + CHAR(37)
+      ORDER BY engagement_score DESC, display_name ASC
+    `);
+  return result.recordset;
 }
 
 async function getUserSummary({ user_id }) {
@@ -97,11 +180,12 @@ async function getUserSummary({ user_id }) {
 }
 
 async function getTenantSummary(payload) {
-  const { id, tenant_instance_id, category, year, month, limit } = payload;
+  const { place_id, tenant_instance_id, category, year, month, limit } = payload;
   const scope = normalizeScopeFilter(payload);
   const result = await getPool('analytics').request()
     .input('tenant_instance_id', sql.NVarChar(64), tenant_instance_id || null)
-    .input('id', sql.NVarChar(64), id || null)
+    // Contrato real de usp_api_tenant_summary_v2: @place_id (no @id).
+    .input('place_id', sql.NVarChar(64), place_id || null)
     .input('scope_level', sql.NVarChar(20), scope.scope_level || null)
     .input('scope_code', sql.NVarChar(64), scope.scope_code || null)
     .input('city_code', sql.NVarChar(30), scope.city_code_legacy || null)
@@ -114,16 +198,17 @@ async function getTenantSummary(payload) {
 }
 
 async function getSponsorMetrics(payload) {
-  const { tenant_instance_id, id, category, feed_type, year, month, limit } = payload;
+  const { tenant_instance_id, place_id, category, post_type, year, month, limit } = payload;
   const scope = normalizeScopeFilter(payload);
   const result = await getPool('analytics').request()
     .input('tenant_instance_id', sql.NVarChar(64), tenant_instance_id || null)
-    .input('id', sql.NVarChar(64), id || null)
+    // Contrato real de usp_api_sponsor_metrics_v2: @place_id (no @id) y @post_type (no @feed_type).
+    .input('place_id', sql.NVarChar(64), place_id || null)
     .input('scope_level', sql.NVarChar(20), scope.scope_level || null)
     .input('scope_code', sql.NVarChar(64), scope.scope_code || null)
     .input('city_code', sql.NVarChar(30), scope.city_code_legacy || null)
     .input('category', sql.NVarChar(80), category || null)
-    .input('feed_type', sql.NVarChar(40), feed_type || null)
+    .input('post_type', sql.NVarChar(40), post_type || null)
     .input('year', sql.SmallInt, year ? parseInt(year, 10) : null)
     .input('month', sql.TinyInt, month ? parseInt(month, 10) : null)
     .input('limit', sql.Int, limit)
@@ -155,7 +240,10 @@ async function getTilePerformance({ tenant_id, tile_id, placement, city_code, ye
 module.exports = {
   getEngagement,
   getPlaceScores,
+  enrichPlaceScores,
+  getLivePlaceRanking,
   getUserScore,
+  getUserList,
   getUserSummary,
   getTenantSummary,
   getSponsorMetrics,

@@ -145,7 +145,7 @@ async function updateContentStatus(pool, contentType, contentId, decision, revie
   } else if (contentType === 'tenant_catalog_item') {
     query = withReason
       ? `
-        UPDATE antojados_core.biz_tenant_catalog_items
+        UPDATE gt_antojadosmx_finanzas_ingresos.biz_tenant_catalog_items
         SET status = @status,
             approved_by = CASE WHEN @status = 'approved' THEN @by ELSE NULL END,
             approved_at = CASE WHEN @status = 'approved' THEN SYSUTCDATETIME() ELSE NULL END,
@@ -154,7 +154,7 @@ async function updateContentStatus(pool, contentType, contentId, decision, revie
         WHERE id = @cid
       `
       : `
-        UPDATE antojados_core.biz_tenant_catalog_items
+        UPDATE gt_antojadosmx_finanzas_ingresos.biz_tenant_catalog_items
         SET status = @status,
             approved_by = CASE WHEN @status = 'approved' THEN @by ELSE NULL END,
             approved_at = CASE WHEN @status = 'approved' THEN SYSUTCDATETIME() ELSE NULL END,
@@ -205,22 +205,33 @@ async function updateContentStatus(pool, contentType, contentId, decision, revie
   await req.query(query);
 }
 
-async function submitToQueue(sponsorBizId, { content_type, content_id, submitted_by, reason, priority = 'normal' }) {
+async function submitToQueue(sponsorBizId, { content_type, content_id, submitted_by, reason, priority = 'normal', instanceId } = {}) {
   const id = randomUUID();
-  await getPool('antojados').request()
+  const req = getPool('antojados').request()
     .input('id', sql.NVarChar(64), id)
     .input('sponsorBizId', sql.NVarChar(64), sponsorBizId || null)
     .input('ctype', sql.NVarChar(60), content_type)
     .input('cid', sql.NVarChar(64), content_id)
     .input('subBy', sql.NVarChar(64), submitted_by || null)
     .input('reason', sql.NVarChar(500), reason || null)
-    .input('prio', sql.NVarChar(20), priority)
-    .query(withSponsorBizColumn(`
+    .input('prio', sql.NVarChar(20), priority);
+
+  if (instanceId) {
+    req.input('instanceId', sql.NVarChar(128), instanceId);
+    await req.query(withSponsorBizColumn(`
+      INSERT INTO antojados_core.sys_moderation_queue
+        (id, instance_id, __SPONSOR_BIZ_COL__, content_type, content_id, submitted_by, reason, priority, status, created_at, updated_at)
+      VALUES
+        (@id, @instanceId, @sponsorBizId, @ctype, @cid, @subBy, @reason, @prio, 'pending', SYSUTCDATETIME(), SYSUTCDATETIME())
+    `));
+  } else {
+    await req.query(withSponsorBizColumn(`
       INSERT INTO antojados_core.sys_moderation_queue
         (id, __SPONSOR_BIZ_COL__, content_type, content_id, submitted_by, reason, priority, status, created_at, updated_at)
       VALUES
         (@id, @sponsorBizId, @ctype, @cid, @subBy, @reason, @prio, 'pending', SYSUTCDATETIME(), SYSUTCDATETIME())
     `));
+  }
   return { id, content_type, content_id };
 }
 

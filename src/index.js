@@ -10,23 +10,13 @@
  *
  * PROXIES CONFIGURADOS:
  *   /api/media/*            → Media Engine V3 (puerto 4100)
- *   /api/v1/explorer/*      → Explorer API (puerto 4101)
- *   /api/v1/antojados/gt/*  → GT API (puerto 4010) — transversal
- *   /api/v1/config/*        → GT API (puerto 4010)
- *   /api/v1/solutions/*     → GT API (puerto 4010)
- *   /api/v1/services/*      → GT API (puerto 4010)
- *   /api/v1/planning/*      → GT API (puerto 4010)
- *   /api/v1/finance/*       → GT API (puerto 4010)
- *   /api/v1/analytics/*     → GT API (puerto 4010)
  *
  * SUB-ROUTERS MONTADOS (solo dominio Antojados):
  *   /api/v1/antojados       → antojadosRouter
  *
  * ARQUITECTURA:
  *   Vertical:   UI → Antojados API → SQL (antojados_core.*)
- *   Transversal: Antojados API → [proxy] → GT API (:4010) → SQL (dorado.*)
- *               Antojados API → [proxy] → Media Engine (:4100) → SQL (me.*)
- *               Antojados API → [proxy] → Explorer API (:4101) → SQL (dorado.*)
+ *   Transversal: Antojados API → [proxy] → Media Engine (:4100) → SQL (me.*)
  *
  * NO HACE:
  *   - No contiene lógica de negocio de GT (todo se delega vía proxy)
@@ -39,6 +29,7 @@
  * ══════════════════════════════════════════════════════════════════════════════
  */
 require('dotenv').config();
+require('dotenv').config({ path: '/opt/.env' });
 const express = require('express');
 const fs = require('fs');
 const path = require('path');
@@ -49,7 +40,27 @@ const { connectAll } = require('./db');
 
 const healthRouter       = require('./routes/health');
 const antojadosRouter    = require('./routes/v1/antojados');
+const suscripcionesResolver = require('./services/antojados/suscripcionesResolver');
 const app = express();
+
+function startSubscriptionLifecycleMonitor() {
+  if (String(process.env.SUBSCRIPTION_LIFECYCLE_MONITOR_ENABLED || '').toLowerCase() !== 'true') {
+    console.log('[suscripciones] lifecycle monitor deshabilitado; habilitar explícitamente en el entorno operativo');
+    return;
+  }
+  const configured = Number(process.env.SUBSCRIPTION_LIFECYCLE_INTERVAL_MS || 900000);
+  const intervalMs = Number.isFinite(configured) ? Math.max(60000, configured) : 900000;
+  const timer = setInterval(() => {
+    suscripcionesResolver.refreshAllLifecycles()
+      .then(summary => {
+        if (summary.expiring || summary.expired) {
+          console.log('[suscripciones] lifecycle actualizado', summary);
+        }
+      })
+      .catch(error => console.error('[suscripciones] lifecycle monitor error', error.message));
+  }, intervalMs);
+  timer.unref();
+}
 
 // ─── GT Base URL ──────────────────────────────────────────────────────
 // const GT_API_URL = process.env.GT_API_URL || 'http://localhost:4010';
@@ -84,52 +95,38 @@ app.use(
     target: MEDIA_ENGINE_URL,
     changeOrigin: true,
     pathRewrite: { '^/api/media': '/api/media' },
-    on: {
-      proxyReq: (_proxyReq, req) => {
-        console.log(`[media-proxy] ${req.method} /api/media${req.url} → ${MEDIA_ENGINE_URL}`);
-      },
-      proxyRes: (proxyRes, req) => {
-        const origin = req.headers.origin || '*';
-        proxyRes.headers['Access-Control-Allow-Origin'] = origin;
-        proxyRes.headers['Vary'] = 'Origin';
-        console.log(`[media-proxy] ${req.method} /api/media${req.url} ← ${proxyRes.statusCode}`);
-      },
-      error: (err, req, res) => {
-        console.error(`[media-proxy] Error: ${err.message}`);
+    // http-proxy-middleware 2.0.7 (la instalada): los hooks son opciones de
+    // primer nivel. La forma `on: { proxyReq }` pertenece a la 3.x y aqui se
+    // ignoraba en silencio: por eso `[media-proxy]` no aparecia en el log.
+    onProxyReq: (proxyReq, req) => {
+      // El Media Engine solo acepta server-to-server: su guard responde 403 a
+      // todo `Origin` ajeno. `changeOrigin` reescribe el Host pero NO el Origin,
+      // asi que el WebView de Capacitor (https://localhost en Android,
+      // capacitor://localhost en iOS) llegaba con su origen hasta el motor y era
+      // rechazado con `origin_not_allowed`. Para el motor esta peticion viene
+      // del API, no del dispositivo: se retiran las cabeceras de navegador.
+      proxyReq.removeHeader('origin');
+      proxyReq.removeHeader('referer');
+      req._mediaProxyStartedAt = Date.now();
+      console.log(`[media-proxy] ${req.method} ${req.originalUrl} -> ${MEDIA_ENGINE_URL} bytes=${proxyReq.getHeader('content-length') || 'chunked'} content-length=${req.headers['content-length'] || 'ausente'}`);
+    },
+    onProxyRes: (proxyRes, req) => {
+      const origin = req.headers.origin || '*';
+      proxyRes.headers['Access-Control-Allow-Origin'] = origin;
+      proxyRes.headers['Vary'] = 'Origin';
+      const elapsedMs = req._mediaProxyStartedAt ? Date.now() - req._mediaProxyStartedAt : null;
+      console.log(`[media-proxy] ${req.method} ${req.originalUrl} <- ${proxyRes.statusCode} elapsedMs=${elapsedMs ?? 'n/a'}`);
+    },
+    onError: (err, req, res) => {
+      const elapsedMs = req && req._mediaProxyStartedAt ? Date.now() - req._mediaProxyStartedAt : null;
+      console.error(`[media-proxy] Error ${req ? `${req.method} ${req.originalUrl}` : 'sin_req'} code=${(err && err.code) || 'sin_codigo'} elapsedMs=${elapsedMs ?? 'n/a'} :: ${err && err.message}`);
+      if (res && typeof res.status === 'function') {
         res.status(502).json({
           error: 'media_engine_unreachable',
-          message: 'El servicio de medios no está disponible. Intenta de nuevo.',
+          message: 'El servicio de medios no esta disponible. Intenta de nuevo.',
+          ref: `media-proxy-${Date.now().toString(36)}`,
         });
-      },
-    },
-  }),
-);
-
-// ── Explorer API Proxy ───────────────────────────────────────────────
-const EXPLORER_API_URL = process.env.EXPLORER_API_URL || 'http://localhost:4101';
-app.use(
-  '/api/v1/explorer',
-  createProxyMiddleware({
-    target: EXPLORER_API_URL,
-    changeOrigin: true,
-    pathRewrite: { '^/api/v1/explorer': '/api/v1/explorer' },
-    on: {
-      proxyReq: (_proxyReq, req) => {
-        console.log(`[explorer-proxy] ${req.method} /api/v1/explorer${req.url} → ${EXPLORER_API_URL}`);
-      },
-      proxyRes: (proxyRes, req) => {
-        const origin = req.headers.origin || '*';
-        proxyRes.headers['Access-Control-Allow-Origin'] = origin;
-        proxyRes.headers['Vary'] = 'Origin';
-        console.log(`[explorer-proxy] ${req.method} /api/v1/explorer${req.url} ← ${proxyRes.statusCode}`);
-      },
-      error: (err, req, res) => {
-        console.error(`[explorer-proxy] Error: ${err.message}`);
-        res.status(502).json({
-          error: 'explorer_api_unreachable',
-          message: 'El servicio Explorer no está disponible.',
-        });
-      },
+      }
     },
   }),
 );
@@ -196,6 +193,13 @@ const downloadsDir = path.join(__dirname, '..', 'downloads');
 if (!fs.existsSync(downloadsDir)) fs.mkdirSync(downloadsDir, { recursive: true });
 app.use('/downloads', express.static(downloadsDir));
 
+// Servir paginas publicas requeridas por Google Play (sin autenticacion).
+const publicDir = path.join(__dirname, '..', 'public');
+app.use(express.static(publicDir, {
+  extensions: ['html'],
+  maxAge: '5m',
+}));
+
 // Health
 app.use('/health', healthRouter);
 
@@ -221,6 +225,7 @@ const PORT = process.env.PORT || 8010;
 
 connectAll()
   .then(() => {
+    startSubscriptionLifecycleMonitor();
     app.listen(PORT, HOST, () => console.log(`[api-gateway-antojadosmx] corriendo en ${HOST}:${PORT}`));
   })
   .catch((err) => {

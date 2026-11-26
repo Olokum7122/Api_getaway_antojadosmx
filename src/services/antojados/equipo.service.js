@@ -1,25 +1,38 @@
 'use strict';
 /**
- * equipo.service.js — Servicio de Equipo / Empleados (Biz Tenants)
- *
- * ══════════════════════════════════════════════════════════════════════════════
- * DOMINIO:      AntojadosMX — Equipo de Negocio (biz_tenants)
- * RESPONSABLE:  Orquestar llamadas a equipoResolver con mapeo/validación
- *               de datos a través de equipoMapper.
- *
- * NO HACE:
- *   - No consulta BD directamente (lo hace equipoResolver)
- *   - No contiene lógica de negocio (solo orquestación)
- *
- * FUNCIONES:
- *   getTenantByUserId, listPerfiles, listUsuarios, updateUsuarioPerfil,
- *   revocarUsuario, generarInvitacion, updateInvitacion, deleteInvitacion,
- *   listInvitacionesPendientes, getInvitacion, redimirInvitacion,
- *   getAsignaciones, setAsignaciones, seedAsignaciones, transferirAdminGeneral
- *
- * REFERENCIAS:
- *   - equipoResolver.js, equipoMapper.js
- * ══════════════════════════════════════════════════════════════════════════════
+ * ════════════════════════════════════════════════════════════════
+ * CONTRATO OPERACIONAL — CONFIGURACIÓN Y SEGURIDAD | ANTOJADOS API
+ * ────────────────────────────────────────────────────────────────
+ * DOMINIO:            Operaciones
+ * MODULE → AREA:      Operaciones → Configuración y Seguridad
+ * COMPONENT:          equipo.service (Antojados API)
+ * ────────────────────────────────────────────────────────────────
+ * FUNCIONES:          - Tenant por user_id
+ *                      - Listar perfiles, usuarios e invitaciones
+ *                      - Actualizar perfil / revocar usuario
+ *                      - Generar/redimir invitaciones
+ *                      - Asignaciones de permisos por tenant_user
+ *                      - Transferir Admin General
+ *                      - Solicitar/listar cambios de Admin General
+ * ────────────────────────────────────────────────────────────────
+ * ENTRADA:            - GT API vía /equipo/*
+ * SALIDA:             - Equipo, perfiles, invitaciones,
+ *                        asignaciones y admin change requests
+ * ────────────────────────────────────────────────────────────────
+ * SPs que consume (indirecto vía equipoResolver):
+ *                      - sp_biz_tenant_user_component_permissions_get_grid
+ *                      - sp_biz_tenant_user_component_permissions_replace
+ *                      - sp_biz_tenant_user_component_permissions_seed_admin_general
+ *                      - sp_biz_transferir_admin_general
+ * TABLAS:             - biz_tenants, biz_tenant_profiles,
+ *                      biz_tenant_users, biz_tenant_invitations,
+ *                      biz_tenant_user_components, sys_instancia,
+ *                      auth_identities,
+ *                      biz_tenant_admin_change_requests
+ * ────────────────────────────────────────────────────────────────
+ * TRANSVERSAL:        GT UI → GT API → Antojados API → Service →
+ *                      Resolver → SPs/Tablas
+ * ════════════════════════════════════════════════════════════════
  */
 const resolver = require('./equipoResolver');
 const mapper = require('./equipoMapper');

@@ -54,6 +54,7 @@ async function getBizPost(biz_post_id, user_id = null) { return mapBizPost(await
 async function getBizPostMedia(biz_post_id) { return bizResolver.getBizPostMedia(biz_post_id); }
 async function likeBizPost(payload) { return mapToggleResult(await bizResolver.likeBizPost(payload)); }
 async function unlikeBizPost(payload) { return mapToggleResult(await bizResolver.unlikeBizPost(payload)); }
+async function viewBizPost(payload) { return bizResolver.viewBizPost(payload); }
 async function deleteBizPost(biz_post_id) { return mapToggleResult(await bizResolver.deleteBizPost(biz_post_id)); }
 async function addBizComment(payload) { return bizResolver.addBizComment(payload); }
 async function listBizComments(biz_post_id, options) { return mapBizCommentList(await bizResolver.listBizComments(biz_post_id, options)); }
@@ -92,6 +93,7 @@ module.exports = {
   getBizPostMedia,
   likeBizPost,
   unlikeBizPost,
+  viewBizPost,
     deleteBizPost,
   addBizComment,
   listBizComments,

@@ -55,6 +55,8 @@
 
 const { getPool, sql, fs, pathMod, _emitEvent } = require('./_shared');
 const engineClient = require('./engineClient');
+const { withPostTransaction } = require('./postTransaction');
+const { normalizeMediaGallery } = require('./postMedia');
 
 const SQL_REQUIRED_SET_OPTIONS = `
 SET ANSI_NULLS ON;
@@ -65,31 +67,6 @@ SET CONCAT_NULL_YIELDS_NULL ON;
 SET ARITHABORT ON;
 SET NUMERIC_ROUNDABORT OFF;
 `;
-
-function normalizeMediaGallery(mediaGallery, fallbackUrl, mediaType = 'photo') {
-  const source = Array.isArray(mediaGallery) ? mediaGallery : [];
-  const normalized = source
-    .map((item, index) => {
-      if (!item) return null;
-      const candidate = typeof item === 'string' ? { media_url: item } : item;
-      const mediaUrl = candidate.media_url || candidate.feed_url || candidate.full_url || candidate.url || null;
-      if (!mediaUrl) return null;
-      return {
-        media_type: candidate.media_type || mediaType,
-        media_url: mediaUrl,
-        sort_order: Number.isInteger(candidate.sort_order) ? candidate.sort_order : index,
-        asset_id: candidate.asset_id || candidate.intake_id || null,
-        thumb_url: candidate.thumb_url || candidate.media_thumbnail_url || null,
-        feed_url: candidate.feed_url || mediaUrl,
-        full_url: candidate.full_url || mediaUrl,
-      };
-    })
-    .filter(Boolean);
-  if (normalized.length === 0 && fallbackUrl) {
-    normalized.push({ media_type: mediaType, media_url: fallbackUrl, sort_order: 0, asset_id: null, thumb_url: null, feed_url: fallbackUrl, full_url: fallbackUrl });
-  }
-  return normalized;
-}
 
 async function validateBadgeId({ badge_id, grupo = 'biz', channel = null }) {
   if (!badge_id) throw Object.assign(new Error('badge_id requerido'), { status: 400 });
@@ -124,17 +101,19 @@ async function publishBizPost({ sponsor_id, channel, feed_type = null, badge_id 
   }
   const resolvedBadgeId = await validateBadgeId({ badge_id, grupo: 'biz', channel });
 
-  const req = getPool('antojados').request()
-    .input('sponsor_id', sql.NVarChar(64), sponsor_id)
-    .input('channel', sql.NVarChar(30), channel)
-    .input('feed_type', sql.NVarChar(30), feed_type)
-    .input('badge_id', sql.Int, resolvedBadgeId)
-    .input('media_url', sql.NVarChar(500), resolvedMediaUrl)
-    .input('campos_json', sql.NVarChar(sql.MAX), campos_json ? JSON.stringify(campos_json) : null)
-    .input('city_code', sql.NVarChar(20), city_code)
-    .input('zone_code', sql.NVarChar(20), zone_code);
+  const mediaItems = normalizeMediaGallery(media_gallery, resolvedMediaUrl);
+  const bizPostId = await withPostTransaction(getPool('antojados'), async transaction => {
+    const req = new sql.Request(transaction)
+      .input('sponsor_id', sql.NVarChar(64), sponsor_id)
+      .input('channel', sql.NVarChar(30), channel)
+      .input('feed_type', sql.NVarChar(30), feed_type)
+      .input('badge_id', sql.Int, resolvedBadgeId)
+      .input('media_url', sql.NVarChar(500), resolvedMediaUrl)
+      .input('campos_json', sql.NVarChar(sql.MAX), campos_json ? JSON.stringify(campos_json) : null)
+      .input('city_code', sql.NVarChar(20), city_code)
+      .input('zone_code', sql.NVarChar(20), zone_code);
 
-  const result = await req.query(`${SQL_REQUIRED_SET_OPTIONS}
+    const result = await req.query(`${SQL_REQUIRED_SET_OPTIONS}
 DECLARE @out_biz_post_id NVARCHAR(64);
 EXEC antojados_core.usp_publish_biz_post
   @sponsor_id = @sponsor_id,
@@ -148,23 +127,26 @@ EXEC antojados_core.usp_publish_biz_post
   @biz_post_id = @out_biz_post_id OUTPUT;
 SELECT @out_biz_post_id AS biz_post_id;
 `);
-  const bizPostId = result.recordset?.[0]?.biz_post_id;
+    const id = result.recordset?.[0]?.biz_post_id;
+    if (!id) throw new Error('No se pudo confirmar la creación del post sponsor.');
 
-  const mediaItems = normalizeMediaGallery(media_gallery, resolvedMediaUrl);
-  for (const item of mediaItems) {
-    await attachBizPostMedia({ post_id: bizPostId, sponsor_id, ...item });
-  }
+    for (const item of mediaItems) {
+      await attachBizPostMedia({ post_id: id, sponsor_id, ...item }, transaction);
+    }
+    return id;
+  });
 
   _emitEvent({ sponsor_id, biz_post_id: bizPostId, event_type: 'biz_post_created', payload: { channel, feed_type } });
   return { biz_post_id: bizPostId };
 }
 
-async function attachBizPostMedia({ post_id, sponsor_id, media_type = 'photo', media_url, sort_order = 0, asset_id = null, thumb_url = null, feed_url = null, full_url = null }) {
+async function attachBizPostMedia({ post_id, sponsor_id, media_type = 'photo', media_url, sort_order = 0, asset_id = null, thumb_url = null, feed_url = null, full_url = null }, transaction = null) {
   if (!post_id) throw Object.assign(new Error('post_id requerido'), { status: 400 });
   if (!sponsor_id) throw Object.assign(new Error('sponsor_id requerido'), { status: 400 });
   if (!media_url) throw Object.assign(new Error('media_url requerido'), { status: 400 });
 
-  await getPool('antojados').request()
+  const request = transaction ? new sql.Request(transaction) : getPool('antojados').request();
+  await request
     .input('post_id', sql.NVarChar(64), post_id)
     .input('sponsor_id', sql.NVarChar(64), sponsor_id)
     .input('media_type', sql.NVarChar(20), media_type)
@@ -191,13 +173,22 @@ EXEC antojados_core.sp_biz_post_media_attach
 async function uploadBizPostMedia({ post_id, sponsor_id, file_buffer, file_name, mime_type, media_type = 'photo', sort_order = 0, rights = {} }) {
   const { mediaId } = await engineClient.createMediaRequest({
     sourceApp: 'antojados', sourceActorType: 'sponsor', sourceActorId: sponsor_id,
-    targetContext: 'biz_post', mediaType: media_type,
+    targetContext: 'sponsor', mediaType: media_type,
     externalContextId: post_id,
     clientReferenceId: `biz_post-${post_id}-${Date.now()}`,
+    watermarkProfileCode: engineClient.WATERMARK_PROFILE_DEFAULT,
   });
 
-  // Registrar derechos/origen antes de subir el archivo
-  await engineClient.registerRightsOrigin(mediaId, rights);
+  // Contenido de negocio: mismo origen (creado en Antojados) pero propiedad y
+  // autorización de la empresa. Declarar 'apply' lo mantiene marcado —es el
+  // criterio del Human: el lado sponsor sí lleva marca— sin limitar el alta.
+  await engineClient.registerRightsOrigin(mediaId, {
+    ...engineClient.RIGHTS_DEFAULT,
+    ownershipType: 'business_owned',
+    rightsDeclaration: 'business_authorized',
+    licenseType: 'business_provided',
+    ...rights,
+  });
 
   const uploadResult = await engineClient.uploadOriginal(mediaId, file_buffer, file_name, mime_type);
   await attachBizPostMedia({ post_id, sponsor_id, media_type, media_url: uploadResult.originalUrl, sort_order, asset_id: mediaId });

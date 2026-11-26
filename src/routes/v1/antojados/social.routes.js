@@ -33,6 +33,8 @@ const { parsePage, send } = require('./_helpers');
 
 const router = Router();
 
+// El reporte de contenido (POST /social/report) vive en moderacion-reportes.routes.js
+
 // ─── SOCIAL V2: follows ────────────────────────────────────────
 
 // POST /api/v1/antojados/social/follows

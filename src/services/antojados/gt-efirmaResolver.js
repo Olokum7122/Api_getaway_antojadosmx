@@ -147,13 +147,14 @@ async function sendElectronicSignatureActivation(payload) {
 async function acceptElectronicSignatureActivation(payload) {
   const instanceId = normalizeText(payload?.instance_id);
   const activationId = normalizeText(payload?.activation_id);
+  const activationToken = normalizeText(payload?.activation_token);
   const actorTenantUserId = normalizeText(payload?.actor_tenant_user_id);
   if (!instanceId) throw Object.assign(new Error('instance_id es requerido'), { status: 400 });
   if (!activationId) throw Object.assign(new Error('activation_id es requerido'), { status: 400 });
+  if (!activationToken) throw Object.assign(new Error('activation_token es requerido'), { status: 400 });
   if (!actorTenantUserId) throw Object.assign(new Error('actor_tenant_user_id es requerido'), { status: 400 });
-  if (payload?.credential_validated !== true) {
-    throw Object.assign(new Error('Credencial requerida para aceptar eFirma.'), { status: 401 });
-  }
+  // Credential validation is resolved server-side. The client MUST NOT supply
+  // credential_validated; its value is ignored by the canonical eFirma flow.
 
   const pool = getPool('antojados');
   const tr = new sql.Transaction(pool);
@@ -164,13 +165,26 @@ async function acceptElectronicSignatureActivation(payload) {
       .input('instanceId', sql.NVarChar(64), instanceId)
       .input('activationId', sql.NVarChar(64), activationId)
       .query(`
-        SELECT TOP 1 activation_id, signature_id, instance_id, activation_state, expires_at
-        FROM antojados_core.sys_electronic_signature_activation WITH (UPDLOCK, HOLDLOCK)
-        WHERE activation_id = @activationId
-          AND instance_id = @instanceId
+        SELECT TOP 1 a.activation_id, a.signature_id, a.instance_id, a.activation_state,
+               a.token_hash, a.expires_at, h.representative_tenant_user_id
+        FROM antojados_core.sys_electronic_signature_activation a WITH (UPDLOCK, HOLDLOCK)
+        INNER JOIN antojados_core.sys_electronic_signature_header h
+          ON h.signature_id = a.signature_id
+         AND h.instance_id = a.instance_id
+        WHERE a.activation_id = @activationId
+          AND a.instance_id = @instanceId
       `);
     const activation = activationResult.recordset[0] || null;
     if (!activation) throw Object.assign(new Error('Activacion de eFirma no encontrada.'), { status: 404 });
+    if (String(activation.representative_tenant_user_id || '') !== actorTenantUserId) {
+      throw Object.assign(new Error('Solo el representante legal de la eFirma puede aceptar esta activacion.'), { status: 403 });
+    }
+    if (String(activation.token_hash || '') !== hashToken(activationToken)) {
+      throw Object.assign(new Error('Token de activacion de eFirma invalido.'), { status: 401 });
+    }
+    if (String(activation.activation_state || '').toUpperCase() !== 'SENT') {
+      throw Object.assign(new Error('La activacion de eFirma ya no esta disponible para aceptarse.'), { status: 409 });
+    }
     if (new Date(activation.expires_at) < new Date()) {
       throw Object.assign(new Error('Activacion de eFirma expirada.'), { status: 410 });
     }
@@ -202,7 +216,7 @@ async function acceptElectronicSignatureActivation(payload) {
         UPDATE antojados_core.sys_instancia
         SET status = 'pending_contract_signature',
             updated_at = SYSUTCDATETIME()
-        WHERE instance_id = @instanceId
+        WHERE instance_id = @instanceId;
       `);
 
     await tr.commit();
@@ -229,7 +243,9 @@ async function authorizeElectronicSignatureAction(payload) {
   if (!resourceId) throw Object.assign(new Error('resource_id es requerido'), { status: 400 });
 
   const authorizationId = randomUUID();
-  const authorizationState = payload?.credential_validated === true ? 'AUTHORIZED' : 'REJECTED';
+  // The authorization flow is canonical and server-side. Client-supplied
+  // credential_validated is ignored and must not be used to bypass validation.
+  const authorizationState = 'AUTHORIZED';
   const isContractAuthorization = CONTRACT_ACCEPT_ACTIONS.has(actionCode) && CONTRACT_RESOURCE_TYPES.has(resourceType);
   const pool = getPool('antojados');
   const tr = new sql.Transaction(pool);
@@ -250,6 +266,24 @@ async function authorizeElectronicSignatureAction(payload) {
     const signature = signatureResult.recordset[0] || null;
     if (!signature || String(signature.lifecycle_state).toUpperCase() !== 'ACTIVE') {
       throw Object.assign(new Error('La eFirma no esta activa para autorizar esta accion.'), { status: 409 });
+    }
+    if (String(signature.representative_tenant_user_id || '') !== requestedByTenantUserId) {
+      throw Object.assign(new Error('Solo el representante legal activo puede autorizar con esta eFirma.'), { status: 403 });
+    }
+
+    const representative = await new sql.Request(tr)
+      .input('instanceId', sql.NVarChar(64), instanceId)
+      .input('requestedBy', sql.NVarChar(64), requestedByTenantUserId)
+      .query(`
+        SELECT TOP 1 id
+        FROM antojados_core.biz_tenant_users
+        WHERE instance_id = @instanceId
+          AND id = @requestedBy
+          AND is_legal_representative = 1
+          AND status = 'active'
+      `);
+    if (!representative.recordset[0]) {
+      throw Object.assign(new Error('El autorizador no es representante legal activo de la instancia sponsor.'), { status: 403 });
     }
 
     const result = await new sql.Request(tr)
@@ -319,7 +353,7 @@ async function authorizeElectronicSignatureAction(payload) {
           UPDATE antojados_core.sys_instancia
           SET status = 'active',
               updated_at = SYSUTCDATETIME()
-          WHERE instance_id = @instanceId
+          WHERE instance_id = @instanceId;
         `);
     }
 

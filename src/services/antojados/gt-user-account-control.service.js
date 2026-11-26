@@ -1,4 +1,29 @@
 'use strict';
+/**
+ * ════════════════════════════════════════════════════════════════
+ * CONTRATO OPERACIONAL — CONFIGURACIÓN Y SEGURIDAD | ANTOJADOS API
+ * ────────────────────────────────────────────────────────────────
+ * DOMINIO:            Operaciones
+ * MODULE → AREA:      Operaciones → Configuración y Seguridad
+ * COMPONENT:          gt-user-account-control.service (Antojados API)
+ * ────────────────────────────────────────────────────────────────
+ * FUNCIONES:          - Listar control de cuentas sociales
+ *                      - Consultar control de una cuenta social
+ *                      - Cambiar estado de control (UAC)
+ *                      - Expirar restricciones temporales vencidas
+ * ────────────────────────────────────────────────────────────────
+ * ENTRADA:            - GT API vía /equipo/user-account-control
+ * SALIDA:             - Registros de control hacia GT API
+ * ────────────────────────────────────────────────────────────────
+ * SPs que consume:    - antojados_core.sp_user_account_control_list
+ *                      - antojados_core.sp_user_account_control_get
+ *                      - antojados_core.sp_user_account_control_set
+ *                      - antojados_core.sp_user_account_control_expire
+ * TABLAS:             - sys_user_account_control (vía SPs)
+ * ────────────────────────────────────────────────────────────────
+ * TRANSVERSAL:        GT UI → GT API → Antojados API → SPs → Tabla
+ * ════════════════════════════════════════════════════════════════
+ */
 
 const { getPool, sql } = require('./_shared');
 

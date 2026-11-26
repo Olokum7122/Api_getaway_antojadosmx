@@ -48,6 +48,10 @@ function mapUserScore(raw) {
   return raw;
 }
 
+function mapUserSummaryList(rows) {
+  return assertArray(rows, 'analyticsMapper.mapUserSummaryList');
+}
+
 function mapUserSummary(raw) {
   if (raw == null) return null;
   if (!raw?.user_id) {
@@ -72,6 +76,7 @@ module.exports = {
   mapEngagementList,
   mapPlaceScoreList,
   mapUserScore,
+  mapUserSummaryList,
   mapUserSummary,
   mapTenantSummaryList,
   mapSponsorMetricsList,

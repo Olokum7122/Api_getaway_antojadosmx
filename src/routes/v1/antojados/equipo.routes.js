@@ -1,5 +1,29 @@
 'use strict';
 /**
+ * ════════════════════════════════════════════════════════════════
+ * CONTRATO OPERACIONAL — CONFIGURACIÓN Y SEGURIDAD | ANTOJADOS API
+ * ────────────────────────────────────────────────────────────────
+ * DOMINIO:            Operaciones
+ * MODULE → AREA:      Operaciones → Configuración y Seguridad
+ * COMPONENT:          equipo.routes (Antojados API)
+ * ────────────────────────────────────────────────────────────────
+ * FUNCIONES:          - Exponer rutas de equipo, perfiles, usuarios,
+ *                        invitaciones, asignaciones, UAC y cambios
+ *                        de Admin General
+ *                      - Servir a GT API (/equipo/*)
+ *                      - Servir a Mi Chamba (equipo sponsor)
+ * ────────────────────────────────────────────────────────────────
+ * ENTRADA:            - GT API vía antojadosApiClient
+ *                      - Apps AntojadosMX (Mi Chamba)
+ * SALIDA:             - Equipo, perfiles, invitaciones, UAC,
+ *                        admin change requests
+ * ────────────────────────────────────────────────────────────────
+ * TRANSVERSAL:        GT UI → GT API → Antojados API (equipo.routes)
+ *                      → equipo.service/equipoResolver →
+ *                      SPs y tablas
+ * ════════════════════════════════════════════════════════════════
+ */
+/**
  * equipo.routes.js — Rutas de Equipo / Empleados (Biz Tenants)
  *
  * ══════════════════════════════════════════════════════════════════════════════
@@ -114,16 +138,8 @@ router.post('/equipo/admin-general-change-requests', (req, res) => {
   send(res, svc.requestAdminGeneralChange(req.body), 201);
 });
 
-// GET /api/v1/antojados/gt/admin-general-change-requests?instance_id=&status=
-
 // GET /api/v1/antojados/equipo/admin-change-requests — Listar solicitudes de cambio Admin General
 router.get("/equipo/admin-change-requests", (req, res) => {
-  send(res, svc.listAdminGeneralChangeRequests({
-    instance_id: req.query.instance_id || null,
-    status: req.query.status || null,
-  }));
-});
-router.get('/gt/admin-general-change-requests', (req, res) => {
   send(res, svc.listAdminGeneralChangeRequests({
     instance_id: req.query.instance_id || null,
     status: req.query.status || null,
