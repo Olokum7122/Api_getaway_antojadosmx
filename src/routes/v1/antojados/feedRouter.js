@@ -29,7 +29,7 @@
  *
  * REFERENCIAS:
  *   - feedService.js → getFeed() / getFeedWithMedia()
- *   - antojadosmx/docs/feed.md (Sección 11.4: Contrato de Rutas)
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  * ══════════════════════════════════════════════════════════════════════════════
  */
 

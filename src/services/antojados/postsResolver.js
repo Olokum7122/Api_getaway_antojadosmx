@@ -41,7 +41,8 @@
  *     Columnas: user_id, interaction_type, content_text, parent_comment_id,
  *               moderation_status, created_at_client, received_at_server
  *
- * MODELO DE DATOS: antojadosmx/docs/feed.md (Sección 3, 4, 5)
+ * MODELO DE DATOS: modelo anterior
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  * ══════════════════════════════════════════════════════════════════════════════
  */
 
@@ -85,8 +86,6 @@ async function publishSocPost({ user_id, channel, feed_type = null, badge_id = n
     throw Object.assign(new Error('interes_id inválido'), { status: 400 });
   if (visibility != null && !['public', 'private'].includes(visibility))
     throw Object.assign(new Error('visibility inválida'), { status: 400 });
-  if (visibility === 'private')
-    throw Object.assign(new Error('Publicar posts privados todavía no está disponible.'), { status: 409 });
   if (feed_destino != null && !['pata', 'pachanga'].includes(feed_destino))
     throw Object.assign(new Error('feed_destino inválido'), { status: 400 });
 
@@ -232,6 +231,7 @@ async function listSocPosts({ user_id, channel, feed_type, city_code, zone_code,
       LEFT JOIN antojados_core.post_campos pc ON pc.post_id = p.post_id
       LEFT JOIN antojados_core.auth_identities ai ON ai.user_id = p.user_id
       WHERE p.status ${isAudit ? "IN ('active', 'archived')" : "= 'active'"}
+        AND ISNULL(p.visibility, N'public') = N'public'
         ${isAudit ? "AND (p.media_url IS NULL OR p.media_url = '' OR (p.media_url NOT LIKE 'http://%' AND p.media_url NOT LIKE 'https://%'))" : ''}
         AND (@userId IS NULL OR p.user_id = @userId)
         AND (@channel IS NULL OR p.channel = @channel)
@@ -268,6 +268,7 @@ async function getSocPost(post_id) {
       LEFT JOIN antojados_core.post_campos pc ON pc.post_id = p.post_id
       LEFT JOIN antojados_core.auth_identities ai ON ai.user_id = p.user_id
       WHERE p.post_id = @postId AND p.status = 'active'
+        AND ISNULL(p.visibility, N'public') = N'public'
     `);
 
   const row = result.recordset[0];

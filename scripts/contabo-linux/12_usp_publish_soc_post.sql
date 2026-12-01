@@ -4,9 +4,9 @@
 -- ═══════════════════════════════════════════════════════════════════════════
 -- DOMINIO:      Feed de AntojadosMX — Posts Sociales (soc)
 -- RESPONSABLE:  Insertar un nuevo soc_post con los campos del modelo
---               feed.md §3 y §5.
+-- Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/09_DATABASE_SCHEMA.md.
 --
--- PARÁMETROS (según feed.md §5):
+-- PARÁMETROS:
 --   @user_id, @channel, @feed_type (NULL), @city_code (NULL),
 --   @zone_code (NULL), @media_url (NULL), @doc_json (NULL),
 --   @post_id OUTPUT
@@ -14,7 +14,6 @@
 -- city_code y zone_code:
 --   - Permiten filtrar posts por ciudad o zona metropolitana
 --   - NULL significa que el post aplica a nivel nacional (mexico)
---   - Ver feed.md §11.2 para el flujo de filtro geo
 --
 -- GENERA:
 --   - post_id = LOWER(NEWID()) si no se provee
@@ -22,9 +21,6 @@
 --   - created_at = SYSUTCDATETIME()
 --
 -- REFERENCIAS:
---   - apps-antojados/docs/feed.md (Sección 3: soc_posts)
---   - apps-antojados/docs/feed.md (Sección 5: SPs de Publicación)
---   - apps-antojados/docs/feed.md (Sección 6: Diferencias Biz vs Soc)
 -- ═══════════════════════════════════════════════════════════════════════════
 --
 CREATE OR ALTER PROCEDURE antojados_core.usp_publish_soc_post

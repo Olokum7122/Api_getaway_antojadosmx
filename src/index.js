@@ -24,8 +24,7 @@
  *   - No procesa multimedia (lo hace Media Engine)
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md
- *   - PLAN_REESTRUCTURACION_CONSUMO.md
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  * ══════════════════════════════════════════════════════════════════════════════
  */
 require('dotenv').config();
@@ -41,6 +40,7 @@ const { connectAll } = require('./db');
 const healthRouter       = require('./routes/health');
 const antojadosRouter    = require('./routes/v1/antojados');
 const suscripcionesResolver = require('./services/antojados/suscripcionesResolver');
+const tribePush = require('./services/antojados/tribePush.service');
 const app = express();
 
 function startSubscriptionLifecycleMonitor() {
@@ -107,6 +107,7 @@ app.use(
       // del API, no del dispositivo: se retiran las cabeceras de navegador.
       proxyReq.removeHeader('origin');
       proxyReq.removeHeader('referer');
+      proxyReq.removeHeader('x-private-media-token');
       req._mediaProxyStartedAt = Date.now();
       console.log(`[media-proxy] ${req.method} ${req.originalUrl} -> ${MEDIA_ENGINE_URL} bytes=${proxyReq.getHeader('content-length') || 'chunked'} content-length=${req.headers['content-length'] || 'ausente'}`);
     },
@@ -226,6 +227,7 @@ const PORT = process.env.PORT || 8010;
 connectAll()
   .then(() => {
     startSubscriptionLifecycleMonitor();
+    tribePush.start();
     app.listen(PORT, HOST, () => console.log(`[api-gateway-antojadosmx] corriendo en ${HOST}:${PORT}`));
   })
   .catch((err) => {

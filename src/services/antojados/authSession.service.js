@@ -64,6 +64,7 @@ async function requireSession(req, res, next) {
     const userId = await find(token);
     if (!userId) return res.status(401).json({ error: 'Tu sesión expiró. Inicia sesión de nuevo.' });
     req.authUserId = userId;
+    req.authSessionHash = digest(token);
     return next();
   } catch (error) {
     console.error('[authSession] No se pudo verificar la sesión:', error);

@@ -22,9 +22,7 @@
 --   - Los SPs de publicación se actualizan para recibir estos parámetros
 --
 -- REFERENCIAS:
---   - apps-antojados/docs/feed.md (Sección 1: biz_posts.city_code/zone_code)
---   - apps-antojados/docs/feed.md (Sección 3: soc_posts.city_code/zone_code)
---   - apps-antojados/docs/feed.md (Sección 11.2: Filtro geo por scope_level)
+-- Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/09_DATABASE_SCHEMA.md.
 -- ══════════════════════════════════════════════════════════════
 
 -- ══════════════════════════════════════════════════════════════

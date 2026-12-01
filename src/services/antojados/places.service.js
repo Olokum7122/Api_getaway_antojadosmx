@@ -16,7 +16,7 @@
  *   getPlacePosts, getPlaceByPublisher, getPlaceRatingsSummary
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   - placesResolver.js, placesMapper.js
  * ══════════════════════════════════════════════════════════════════════════════
  */

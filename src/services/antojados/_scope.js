@@ -16,7 +16,8 @@
  *   global, mexico, zona, metro, tu_zona, ciudad
  *
  * NOTA: 'metro' y 'tu_zona' se normalizan a 'zona' internamente.
- *       Estos niveles no están documentados en feed.md §11.2
+ *       Estos niveles no están documentados en modelo anterior
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *       pero existen por compatibilidad con el frontend existente.
  *
  ══════════════════════════════════════════════════════════════════════════════

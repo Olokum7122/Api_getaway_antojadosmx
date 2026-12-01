@@ -18,7 +18,7 @@
  *   resolveBarContext → SP antojados_core.usp_geo_bar_context_resolve
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md (Sección 11.2: Estructura del Feed — GEO)
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   - geoMapper.js, geo.service.js, geo.routes.js
  * ══════════════════════════════════════════════════════════════════════════════
  */

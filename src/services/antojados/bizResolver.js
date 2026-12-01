@@ -15,7 +15,8 @@
  * ⚠️ CONTAMINACIÓN (DEUDA DOCUMENTADA):
  *   Este archivo incluye funciones de SPONSOR MANAGEMENT
  *   (tiles, setup de negocio, representante, facturación,
- *   expediente) que NO pertenecen al modelo de datos feed.md.
+ *   expediente) que NO pertenecen al modelo de datos modelo anterior.
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   Estas funciones deberían vivir en sponsorManager.js.
  *   Se mantienen aquí por compatibilidad.
  *   Ver docs/feed.auditoria.md (Deuda #2)
@@ -49,7 +50,7 @@
  *     Columnas: user_id, interaction_type, content_text, parent_comment_id,
  *               moderation_status, created_at_client, received_at_server
  *
- * MODELO DE DATOS: antojadosmx/docs/feed.md (Sección 1, 2, 5)
+ * MODELO DE DATOS: modelo anterior
  * ══════════════════════════════════════════════════════════════════════════════
  */
 
@@ -385,7 +386,7 @@ module.exports = {
 
 // ═════════════════════════════════════════════════════════════════════════════
 // SPONSOR MANAGEMENT (tiles, setup, expediente)
-// No pertenece al modelo feed.md pero se mantiene para compatibilidad
+// No pertenece al modelo modelo anterior pero se mantiene para compatibilidad
 // ═════════════════════════════════════════════════════════════════════════════
 
 const { createHash } = require('crypto');

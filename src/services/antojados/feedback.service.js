@@ -145,7 +145,8 @@ async function listFeedback({ status, category, limit = 100 } = {}) {
   const result = await req.query(`
     SELECT TOP (@limit)
       id, source, comments, ideas, questions, suggestions, wants_followup,
-      name, email, phone, page_url, status, admin_notes, created_at, reviewed_at, reviewed_by
+      name, email, phone, page_url, status, admin_notes, created_at, reviewed_at, reviewed_by,
+      deletion_request_id, deletion_reason_code
     FROM antojados_core.web_launch_feedback
     ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
     ORDER BY created_at DESC

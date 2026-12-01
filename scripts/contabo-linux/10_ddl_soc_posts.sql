@@ -4,9 +4,9 @@
 -- ═══════════════════════════════════════════════════════════════════════════
 -- DOMINIO:      Feed de AntojadosMX — Posts Sociales (soc)
 -- RESPONSABLE:  Definir la estructura física de la tabla soc_posts
---               según el modelo de datos de feed.md §3.
+-- Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/09_DATABASE_SCHEMA.md.
 --
--- COLUMNAS (según feed.md §3):
+-- COLUMNAS:
 --   post_id, user_id, channel, feed_type, city_code, zone_code,
 --   media_url, doc_json, views_count, likes_count, comments_count,
 --   shares_count, cta_clicks_count, engagement_score, status, created_at
@@ -14,16 +14,13 @@
 -- city_code y zone_code:
 --   - Permiten filtrar posts por ciudad o zona metropolitana
 --   - NULL significa que el post aplica a nivel nacional (mexico)
---   - Ver feed.md §11.2 para el flujo de filtro geo
 --
--- ÍNDICES (según feed.md §3):
+-- ÍNDICES:
 --   IX_soc_posts_user_id, IX_soc_posts_channel,
 --   IX_soc_posts_city_code, IX_soc_posts_zone_code,
 --   IX_soc_posts_status, IX_soc_posts_created_at DESC
 --
 -- REFERENCIAS:
---   - apps-antojados/docs/feed.md (Sección 3: soc_posts)
---   - apps-antojados/docs/feed.md (Sección 6: Diferencias Biz vs Soc)
 -- ═══════════════════════════════════════════════════════════════════════════
 --
 -- Eliminar si existe (usar con precaución en prod)

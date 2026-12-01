@@ -249,6 +249,19 @@ router.post('/auth/account/deletion-request', sessions.requireSession, async (re
   }
 });
 
+router.post('/auth/account/deletion-survey', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    await accountDeletion.submitDeletionSurvey(req.body || {});
+    return res.status(201).json({ ok: true });
+  } catch (error) {
+    if (!error.status) console.error('[accountDeletion] No se pudo guardar la encuesta:', error);
+    return res.status(error.status || 500).json({
+      error: error.status ? error.message : 'No se pudo guardar la encuesta. Inténtalo más tarde.',
+    });
+  }
+});
+
 // POST /api/v1/antojados/auth/password-recovery/request
 router.post('/auth/password-recovery/request', (req, res) => {
   const { email_hash, delivery_channel, email } = req.body;

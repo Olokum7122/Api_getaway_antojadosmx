@@ -20,7 +20,7 @@
  *
  * REFERENCIAS:
  *   - antojadosmx/sql/antojados-core/sp_feed_get_feed.sql
- *   - PLAN_REESTRUCTURACION_CONSUMO.md §7.2.6-D
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  * ══════════════════════════════════════════════════════════════════════════════
  */
 

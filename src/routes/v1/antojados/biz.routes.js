@@ -11,7 +11,8 @@
  *   - No expone rutas de soc_posts (posts.routes.js)
  *   - No expone el feed unificado (feedRouter.js)
  *
- * ENDPOINTS DEL MODELO (feed.md):
+ * ENDPOINTS DEL MODELO (modelo anterior):
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   POST   /biz/posts                               → createBizPost (§5)
  *   GET    /biz/posts                               → listBizPosts (§5)
  *   GET    /biz/posts/:biz_post_id                  → getBizPost (§5)
@@ -33,7 +34,6 @@
  *   Ver docs/feed.auditoria.md (Deuda #2)
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md (Sección 5: Interacciones Biz)
  *   - antojadosmx/docs/feed.auditoria.md (Deuda #2)
  * ══════════════════════════════════════════════════════════════════════════════
  */
@@ -74,7 +74,7 @@ if (process.env.AMX_SPONSOR_DRAFT_ENABLED === 'true') {
 
 // POST /api/v1/antojados/biz/posts
 // Body: { sponsor_id, channel, feed_type?, badge_id?, city_code?, zone_code?, media_url?, media_gallery?, campos_json?, asset_id? }
-// NOTA: Solo los campos de biz_posts según feed.md. NO title, feed_type, user_id, etc.
+// NOTA: Solo los campos de biz_posts según modelo anterior. NO title, feed_type, user_id, etc.
 router.post('/biz/posts', (req, res) => {
   const { sponsor_id, channel, feed_type, badge_id, city_code, zone_code, media_url, media_gallery, campos_json, doc_json, asset_id } = req.body;
   if (!sponsor_id)
@@ -93,7 +93,7 @@ router.post('/biz/posts', (req, res) => {
   if (normalizedChannel === 'arre' && normalizedFeedType !== 'publicity')
     return res.status(400).json({ error: 'arre solo acepta feed_type publicity' });
 
-  // Solo pasar campos normalizados al resolver (feed.md)
+  // Solo pasar campos normalizados al resolver (modelo anterior)
   const payload = {
     sponsor_id,
     channel: normalizedChannel,

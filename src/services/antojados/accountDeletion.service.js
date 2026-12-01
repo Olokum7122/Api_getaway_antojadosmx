@@ -1,63 +1,45 @@
 'use strict';
 
-const { randomUUID } = require('node:crypto');
+const { randomUUID, randomBytes, createHash } = require('node:crypto');
 const { getPool, sql } = require('./_shared');
 
 async function requestDeletion(userId) {
-  const transaction = new sql.Transaction(getPool('antojados'));
-  let open = false;
+  const surveyToken = randomBytes(32).toString('base64url');
+  const surveyHash = createHash('sha256').update(surveyToken).digest();
   try {
-    await transaction.begin();
-    open = true;
-    const identity = await new sql.Request(transaction)
-      .input('userId', sql.NVarChar(64), userId)
-      .query(`
-        SELECT user_id FROM antojados_core.auth_identities WITH (UPDLOCK, HOLDLOCK)
-        WHERE user_id = @userId AND status = 'active';
-      `);
-    if (!identity.recordset.length) {
-      throw Object.assign(new Error('La cuenta ya no está activa.'), { status: 409 });
+    const result = await getPool('antojados').request()
+      .input('request_id', sql.NVarChar(64), randomUUID())
+      .input('user_id', sql.NVarChar(64), userId)
+      .input('survey_token_hash', sql.Binary(32), surveyHash)
+      .execute('antojados_core.sp_account_deletion_request_create');
+    const kind = result.recordset[0]?.account_kind;
+    const surveyAvailable = result.recordset[0]?.survey_available;
+    if (!['user', 'sponsor', 'employee'].includes(kind)) {
+      throw new Error('El procedimiento no confirmó el tipo de cuenta.');
     }
-
-    await new sql.Request(transaction)
-      .input('requestId', sql.NVarChar(64), randomUUID())
-      .input('userId', sql.NVarChar(64), userId)
-      .query(`
-        DECLARE @now DATETIME2(3) = SYSUTCDATETIME();
-        DECLARE @sponsorInstance NVARCHAR(128) = (
-          SELECT TOP 1 instance_id FROM antojados_core.sys_instancia
-          WHERE cuenta_id = @userId AND instance_type = 'sponsor'
-          ORDER BY created_at DESC
-        );
-        DECLARE @employeeInstance NVARCHAR(128) = (
-          SELECT TOP 1 btu.instance_id
-          FROM antojados_core.biz_tenant_users btu
-          JOIN antojados_core.sys_instancia si ON si.instance_id = btu.instance_id
-          WHERE btu.user_id = @userId AND btu.status = 'active'
-            AND si.instance_type = 'sponsor' AND si.cuenta_id <> @userId
-          ORDER BY btu.created_at DESC
-        );
-        INSERT INTO antojados_core.account_deletion_requests
-          (request_id, user_id, account_kind, instance_id, requested_at, due_at, status, source)
-        VALUES
-          (@requestId, @userId,
-           CASE WHEN @sponsorInstance IS NOT NULL THEN 'sponsor'
-                WHEN @employeeInstance IS NOT NULL THEN 'employee' ELSE 'user' END,
-           COALESCE(@sponsorInstance, @employeeInstance), @now, DATEADD(DAY, 30, @now), 'pending', 'app');
-        UPDATE antojados_core.auth_identities
-        SET status = 'inactive', updated_at = @now WHERE user_id = @userId;
-        UPDATE antojados_core.auth_sessions
-        SET revoked_at = @now WHERE user_id = @userId AND revoked_at IS NULL;
-      `);
-    await transaction.commit();
-    open = false;
-    return { requested: true };
+    return kind === 'user' || (kind === 'sponsor' && surveyAvailable === true)
+      ? { requested: true, survey_token: surveyToken, survey_kind: kind }
+      : { requested: true };
   } catch (error) {
-    if (open) {
-      try { await transaction.rollback(); } catch (rollbackError) {
-        console.error('[accountDeletion] Error al revertir la solicitud:', rollbackError);
-      }
-    }
+    throw require('./moderationReports.service').mapSqlError(error);
+  }
+}
+
+async function submitDeletionSurvey({ token, reason, comments }) {
+  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token) ||
+      typeof reason !== 'string' || reason.length > 40 ||
+      (comments != null && (typeof comments !== 'string' || comments.length > 900))) {
+    throw Object.assign(new Error('Los datos de la encuesta no son válidos.'), { status: 400 });
+  }
+  try {
+    await getPool('antojados').request()
+      .input('token_hash', sql.Binary(32), createHash('sha256').update(token).digest())
+      .input('reason_code', sql.NVarChar(40), reason)
+      .input('comments', sql.NVarChar(900), comments?.trim() || null)
+      .execute('antojados_core.sp_account_deletion_survey_submit');
+  } catch (error) {
+    if (error.number === 53500) throw Object.assign(new Error('Motivo de encuesta no válido.'), { status: 400 });
+    if (error.number === 53504) throw Object.assign(new Error('El enlace de encuesta no es válido o ya venció.'), { status: 410 });
     throw error;
   }
 }
@@ -90,4 +72,4 @@ async function recoverAccount(userId) {
   }
 }
 
-module.exports = { requestDeletion, findPendingDeletionAccount, recoverAccount };
+module.exports = { requestDeletion, submitDeletionSurvey, findPendingDeletionAccount, recoverAccount };

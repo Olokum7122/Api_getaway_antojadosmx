@@ -18,7 +18,7 @@
  *   GET    /places/:id/ratings-summary    → resumen de ratings
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   - places.service.js
  * ══════════════════════════════════════════════════════════════════════════════
  */

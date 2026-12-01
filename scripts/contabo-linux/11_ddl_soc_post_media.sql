@@ -4,18 +4,17 @@
 -- ═══════════════════════════════════════════════════════════════════════════
 -- DOMINIO:      Feed de AntojadosMX — Multimedia de Posts Sociales
 -- RESPONSABLE:  Definir la estructura física de la tabla soc_post_media
---               según el modelo de datos de feed.md §4.
+-- Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/09_DATABASE_SCHEMA.md.
 --
--- COLUMNAS (según feed.md §4):
+-- COLUMNAS:
 --   media_id, post_id (FK → soc_posts), user_id,
 --   media_type (DEFAULT 'photo'), media_url, sort_order (DEFAULT 0),
 --   asset_id, thumb_url, feed_url, full_url, created_at
 --
--- ÍNDICES (según feed.md §4):
+-- ÍNDICES:
 --   IX_soc_post_media_post_id, IX_soc_post_media_sort_order (post_id, sort_order)
 --
 -- REFERENCIAS:
---   - apps-antojados/docs/feed.md (Sección 4: soc_post_media)
 -- ═══════════════════════════════════════════════════════════════════════════
 --
 IF NOT EXISTS (

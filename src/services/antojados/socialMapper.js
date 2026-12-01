@@ -25,7 +25,7 @@
  *   mapToggleResult   → valida acción toggle presente
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   - socialResolver.js, social.service.js
  * ══════════════════════════════════════════════════════════════════════════════
  */

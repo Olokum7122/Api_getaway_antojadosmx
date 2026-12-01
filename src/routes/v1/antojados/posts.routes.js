@@ -12,7 +12,8 @@
  *   - No expone el feed unificado (feedRouter.js)
  *   - No expone rutas de rating (rating.routes.js)
  *
- * ENDPOINTS DEL MODELO (feed.md):
+ * ENDPOINTS DEL MODELO (modelo anterior):
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   GET    /posts                         → listPosts (§3)
  *   POST   /posts                         → createPost (§3, §5)
  *   GET    /posts/:post_id                → getPost (§3)
@@ -23,7 +24,7 @@
  *   POST   /posts/:post_id/view           → viewPost (§5)
  *   GET    /posts/:post_id/interactions-summary → getPostInteractionsSummary (§5)
  *
- * RESTRICCIONES (feed.md):
+ * RESTRICCIONES (modelo anterior):
  *   - user_id requerido (quién crea/interactúa)
  *   - channel: pachanga, neta, barrio, que_pex, desma (§3)
  *   - feed_type: default 'neta'
@@ -33,12 +34,11 @@
  *   - content_text max 2000 chars (§7.6)
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md (Sección 3: soc_posts)
- *   - antojadosmx/docs/feed.md (Sección 5: SPs Soc)
  * ══════════════════════════════════════════════════════════════════════════════
  */
 const { Router } = require('express');
 const svc = require('../../../services/antojados/posts.service');
+const sessions = require('../../../services/antojados/authSession.service');
 const { parsePage, send } = require('./_helpers');
 
 const router = Router();
@@ -52,10 +52,15 @@ router.get('/posts', (req, res) => {
 // POST /api/v1/antojados/posts
 // Modelo §3: user_id, channel, feed_type, media_url, doc_json
 // §7.1: post_id generado por SP (LOWER(NEWID())), no enviado por cliente
-router.post('/posts', (req, res) => {
+router.post('/posts', (req, res, next) => {
+  if (req.body?.visibility !== 'private') return next();
+  return sessions.requireSession(req, res, next);
+}, (req, res) => {
   const { user_id, channel, badge_id } = req.body;
   if (!user_id)
     return res.status(400).json({ error: 'user_id es requerido' });
+  if (req.body.visibility === 'private' && req.authUserId !== user_id)
+    return res.status(403).json({ error: 'El autor debe coincidir con la sesión.' });
   if (!badge_id)
     return res.status(400).json({ error: 'badge_id es requerido' });
   const allowedChannels = new Set(['pachanga', 'neta', 'barrio', 'que_pex', 'desma']);

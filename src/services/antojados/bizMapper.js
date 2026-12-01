@@ -16,10 +16,11 @@
  *   mapBizTileList, mapSponsorSetupResult, mapSponsorRepresentativeResult,
  *   mapSponsorExpedienteDocument, mapSponsorExpedienteList
  *   manejan datos de SPONSOR MANAGEMENT (biz_tenants, tiles, expediente)
- *   que NO pertenecen al modelo feed.md.
+ *   que NO pertenecen al modelo modelo anterior.
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   Ver docs/feed.auditoria.md (Deuda #2)
  *
- * MAPEADORES DEL MODELO (feed.md):
+ * MAPEADORES DEL MODELO (modelo anterior):
  *   mapBizPost         → valida biz_post_id de biz_posts (§1)
  *   mapBizPostList     → mapea array de biz_posts
  *   mapBizCommentList  → valida array de comentarios (§5)
@@ -34,7 +35,6 @@
  *   mapBizTileList                  → sponsorManager
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md (Sección 1, 2, 5)
  * ══════════════════════════════════════════════════════════════════════════════
  */
 

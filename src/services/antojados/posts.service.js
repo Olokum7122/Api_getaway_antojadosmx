@@ -11,17 +11,16 @@
  *   - No consulta BD directamente (lo hace postsResolver)
  *   - No contiene lógica de negocio (solo orquestación)
  *
- * FUNCIONES DEL MODELO (feed.md):
+ * FUNCIONES DEL MODELO (modelo anterior):
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   listPosts, createPost, getPost, deletePost,
  *   likePost, unlikePost, commentPost, viewPost,
  *   getPostInteractionsSummary
  *
  * FUNCIONES FUERA DEL MODELO:
- *   ratePost — usa soc_post_ratings (no documentado en feed.md)
+ *   ratePost — usa soc_post_ratings (no documentado en modelo anterior)
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md (Sección 3: soc_posts)
- *   - antojadosmx/docs/feed.md (Sección 5: SPs Soc)
  *   - postsResolver.js, postsMapper.js
  * ══════════════════════════════════════════════════════════════════════════════
  */

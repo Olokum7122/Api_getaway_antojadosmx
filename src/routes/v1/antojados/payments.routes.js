@@ -17,6 +17,7 @@
  */
 const express = require('express');
 const paymentsService = require('../../../services/antojados/payments.service');
+const { requireGtInternal } = require('./gt-internal-auth');
 
 const router = express.Router();
 
@@ -31,6 +32,11 @@ function payload(req) {
 }
 
 // ─── Facturas ────────────────────────────────────────────────────────
+router.get('/payments/collections', requireGtInternal, async (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  try { res.json(await paymentsService.listCollections()); } catch (err) { next(err); }
+});
+
 router.get('/payments/invoices', async (req, res, next) => {
   try { res.json(await paymentsService.listInvoices(payload(req))); } catch (err) { next(err); }
 });
@@ -42,6 +48,12 @@ router.get('/payments/invoices/:invoiceId', async (req, res, next) => {
     res.json(result);
   } catch (err) { next(err); }
 });
+
+if (process.env.NODE_ENV !== 'production' && process.env.GT_PAYMENT_TEST_ENABLED === 'true') {
+  router.post('/payments/invoices/:invoiceId/test-paid', requireGtInternal, async (req, res, next) => {
+    try { res.json(await paymentsService.markInvoicePaidForTest(req.params.invoiceId, req.body)); } catch (err) { next(err); }
+  });
+}
 
 router.post('/payments/invoices', async (req, res, next) => {
   try { res.status(201).json(await paymentsService.createInvoice(payload(req))); } catch (err) { next(err); }

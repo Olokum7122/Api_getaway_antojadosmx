@@ -15,6 +15,9 @@ require.cache[servicePath] = {
       if (fail) throw new Error('private database details');
       return { data: [{ user_id: 'u1' }], total: 1, ...params };
     },
+    async listObligations(id) {
+      return { data: [{ invoice_id: 'i1', request_id: id }] };
+    },
   },
 };
 const router = require('./social-deletion-queue.routes');
@@ -43,6 +46,10 @@ test('bandeja interna exige secreto, valida paginación y no oculta errores', as
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.deepEqual(await response.json(), { data: [{ user_id: 'u1' }], total: 1, limit: 20, offset: 2 });
+  const obligations = `${url}/r1/obligations`;
+  assert.equal((await fetch(obligations)).status, 401);
+  const invoiceResponse = await fetch(obligations, { headers: { 'x-social-deletion-token': 'test-secret' } });
+  assert.deepEqual(await invoiceResponse.json(), { data: [{ invoice_id: 'i1', request_id: 'r1' }] });
   fail = true;
   const failed = await call('', 'test-secret');
   assert.equal(failed.status, 500);

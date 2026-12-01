@@ -19,7 +19,7 @@
  *   antojados_core.auth_identities   → JOIN para autor info
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   - placesMapper.js, places.service.js
  * ══════════════════════════════════════════════════════════════════════════════
  */

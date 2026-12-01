@@ -18,7 +18,7 @@
  *   listSaves, getSavesFeed
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md (Sección 5: Interacciones)
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   - socialResolver.js, socialMapper.js
  * ══════════════════════════════════════════════════════════════════════════════
  */

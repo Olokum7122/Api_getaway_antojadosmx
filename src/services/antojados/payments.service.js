@@ -56,6 +56,23 @@ function requireInstanceId(payload, allowOperatorGlobal = false) {
 
 // ─── Facturas (invoices) ─────────────────────────────────────────────
 
+async function listCollections() {
+  const result = await pool().request().query(`
+    SELECT i.instance_id, i.cuenta_id, i.status,
+           t.business_name, own.username AS owner_username,
+           COUNT(*) AS pending_count, MIN(f.due_at) AS next_due_at
+    FROM gt_antojadosmx_finanzas_cobros.biz_payment_invoices f
+    JOIN antojados_core.sys_instancia i
+      ON i.instance_id = f.instance_id AND i.instance_type = N'sponsor'
+    LEFT JOIN antojados_core.biz_tenants t ON t.id = i.tenant_id
+    LEFT JOIN antojados_core.auth_identities own ON own.user_id = i.cuenta_id
+    WHERE f.status IN (N'pending', N'processing', N'overdue')
+    GROUP BY i.instance_id, i.cuenta_id, i.status, t.business_name, own.username
+    ORDER BY MIN(f.due_at), i.instance_id
+  `);
+  return result.recordset;
+}
+
 async function listInvoices(payload) {
   const instanceId = requireInstanceId(payload, true);
   const req = pool().request();
@@ -80,6 +97,22 @@ async function getInvoice(invoiceId, payload = {}) {
   if (instanceId) req.input('inst', sql.NVarChar(128), instanceId);
   const result = await req.query(`SELECT * FROM gt_antojadosmx_finanzas_cobros.biz_payment_invoices WHERE invoice_id = @id ${instanceId ? 'AND instance_id = @inst' : ''}`);
   return result.recordset[0] || null;
+}
+
+async function markInvoicePaidForTest(invoiceId, payload = {}) {
+  const instanceId = requireInstanceId(payload);
+  if (!text(invoiceId)) throw httpError('invoice_id es requerido', 400, 'INVOICE_ID_REQUIRED');
+  try {
+    const result = await pool().request()
+      .input('invoice_id', sql.NVarChar(128), invoiceId)
+      .input('instance_id', sql.NVarChar(128), instanceId)
+      .execute('gt_antojadosmx_finanzas_cobros.usp_invoice_paid_test');
+    return result.recordset[0];
+  } catch (error) {
+    if (Number(error.number) === 53601) throw httpError('Factura no encontrada para la cuenta.', 404, 'INVOICE_NOT_FOUND');
+    if (Number(error.number) === 53602) throw httpError('La factura no está pendiente de pago.', 409, 'INVOICE_NOT_PAYABLE');
+    throw error;
+  }
 }
 
 async function createInvoice(payload) {
@@ -371,8 +404,10 @@ async function registerWebhook(payload) {
 }
 
 module.exports = {
+  listCollections,
   listInvoices,
   getInvoice,
+  markInvoicePaidForTest,
   createInvoice,
   listMethods,
   createMethod,

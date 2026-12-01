@@ -33,9 +33,9 @@ const resolver = require('./postsResolver');
 if (oldShared) require.cache[sharedPath] = oldShared; else delete require.cache[sharedPath];
 if (oldEngine) require.cache[enginePath] = oldEngine; else delete require.cache[enginePath];
 
-test('Publish transmite interés independiente y rechaza privados antes de escribir', async () => {
-  await assert.rejects(resolver.publishSocPost({ user_id: 'u1', channel: 'barrio', badge_id: 8, visibility: 'private' }), /todavía no está disponible/);
-  assert.equal(calls.length, 0);
+test('Publish transmite interés y la visibilidad seleccionada', async () => {
+  await resolver.publishSocPost({ user_id: 'u1', channel: 'barrio', badge_id: 8, visibility: 'private' });
+  assert.equal(calls.at(-1).inputs.visibility, 'private');
   const result = await resolver.publishSocPost({ user_id: 'u1', channel: 'barrio', badge_id: 8, interes_id: 7, componente: 'pata', visibility: 'public' });
   assert.equal(result.post_id, 'p1');
   const call = calls.at(-1);

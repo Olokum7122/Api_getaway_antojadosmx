@@ -17,7 +17,7 @@
  *   resolveBarContext → resolver contexto de barra por coordenadas
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md (Sección 11.2)
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   - geoResolver.js, geoMapper.js
  * ══════════════════════════════════════════════════════════════════════════════
  */

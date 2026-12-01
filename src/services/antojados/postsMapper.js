@@ -12,16 +12,15 @@
  *   - No escribe en BD
  *   - No contiene lógica de negocio (solo validación de presencia)
  *
- * MAPEADORES DEL MODELO (feed.md):
+ * MAPEADORES DEL MODELO (modelo anterior):
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   mapPostList         → valida array de soc_posts (§3)
  *   mapCreatePostResult → valida post_id presente (§5)
  *   mapPostDetail       → valida post_id presente en detalle (§3)
  *   mapDeletePostResult → valida post_id presente (§5)
- *   mapRatePostResult   → valida rating_id (fuera del modelo feed.md)
+ *   mapRatePostResult   → valida rating_id (fuera del modelo modelo anterior)
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md (Sección 3: soc_posts)
- *   - antojadosmx/docs/feed.md (Sección 5: SPs)
  * ══════════════════════════════════════════════════════════════════════════════
  */
 

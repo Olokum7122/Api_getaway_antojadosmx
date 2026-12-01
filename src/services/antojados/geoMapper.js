@@ -19,7 +19,7 @@
  *   mapBarContext → wrapper que mapea context + normalBar + barrioBar
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md (Sección 11.2: GEO)
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   - geoResolver.js, geo.service.js
  * ══════════════════════════════════════════════════════════════════════════════
  */

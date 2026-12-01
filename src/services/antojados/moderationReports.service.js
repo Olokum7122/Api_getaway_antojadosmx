@@ -42,12 +42,28 @@ async function listReports({ status, limit, offset }) {
   return { data: result.recordsets[0], total: Number(result.recordsets[1][0].total), limit, offset };
 }
 
-async function resolveReport(reportId, { resolved_by, action, notes }) {
+async function getPolicyPreview(reportId) {
+  const result = await execute('sp_moderation_policy_preview', [
+    ['report_id', sql.NVarChar(64), reportId],
+  ]);
+  return result.recordset[0];
+}
+
+async function resolveReport(reportId, { resolved_by, action, notes, reasons, expected_level }) {
+  if (action === 'start_review') {
+    const result = await execute('sp_moderation_report_start_review', [
+      ['report_id', sql.NVarChar(64), reportId],
+      ['actor', sql.NVarChar(64), resolved_by],
+    ]);
+    return result.recordset[0];
+  }
   const result = await execute('sp_moderation_report_resolve', [
     ['report_id', sql.NVarChar(64), reportId],
     ['resolved_by', sql.NVarChar(64), resolved_by],
     ['action', sql.NVarChar(10), String(action || '')],
     ['notes', sql.NVarChar(1000), notes ? String(notes).slice(0, 1000) : null],
+    ['reasons_json', sql.NVarChar(sql.MAX), reasons === undefined ? null : JSON.stringify(reasons)],
+    ['expected_level', sql.Int, expected_level ?? null],
   ]);
   return result.recordset[0];
 }
@@ -71,11 +87,12 @@ async function listBlocks(blockerId) {
   return { data: result.recordset };
 }
 
-async function listBlacklist({ status, limit, offset }) {
+async function listBlacklist({ status, limit, offset, view = 'measures' }) {
   const result = await execute('sp_blacklist_list', [
     ['status', sql.NVarChar(12), status || null],
     ['limit', sql.Int, limit],
     ['offset', sql.Int, offset],
+    ['view', sql.NVarChar(12), view],
   ]);
   return { data: result.recordsets[0], total: Number(result.recordsets[1][0].total), limit, offset };
 }
@@ -109,6 +126,6 @@ async function readNotice(userId, noticeId) {
 }
 
 module.exports = {
-  reportContent, listReports, resolveReport, blockUser, unblockUser, listBlocks, mapSqlError,
+  reportContent, listReports, getPolicyPreview, resolveReport, blockUser, unblockUser, listBlocks, mapSqlError,
   listBlacklist, reviewBlacklist, getActiveSuspension, listNotices, readNotice,
 };

@@ -4,9 +4,9 @@
 -- ═══════════════════════════════════════════════════════════════════════════
 -- DOMINIO:      Feed de AntojadosMX — Posts de Negocios (biz)
 -- RESPONSABLE:  Insertar un nuevo biz_post con los campos del modelo
---               feed.md §1 y §5.
+-- Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/09_DATABASE_SCHEMA.md.
 --
--- PARÁMETROS (según feed.md §5):
+-- PARÁMETROS:
 --   @sponsor_id, @channel, @feed_type (NULL), @city_code (NULL),
 --   @zone_code (NULL), @media_url (NULL), @doc_json (NULL),
 --   @biz_post_id OUTPUT
@@ -14,22 +14,18 @@
 -- city_code y zone_code:
 --   - Permiten filtrar posts por ciudad o zona metropolitana
 --   - NULL significa que el post aplica a nivel nacional (mexico)
---   - Ver feed.md §11.2 para el flujo de filtro geo
 --
 -- GENERA:
 --   - biz_post_id = LOWER(NEWID()) si no se provee
 --   - status = 'active'
 --   - created_at = SYSUTCDATETIME()
 --
--- REGLAS (feed.md §7):
+-- REGLAS:
 --   §7.1: UUID con guiones (LOWER(NEWID()))
 --   §7.2: doc_json solo contiene badge, price, descripciones[]
 --   §7.5: status = 'active'
 --
 -- REFERENCIAS:
---   - apps-antojados/docs/feed.md (Sección 1: biz_posts)
---   - apps-antojados/docs/feed.md (Sección 5: SPs de Publicación)
---   - apps-antojados/docs/feed.md (Sección 7: Reglas de Negocio)
 -- ═══════════════════════════════════════════════════════════════════════════
 --
 CREATE OR ALTER PROCEDURE antojados_core.usp_publish_biz_post

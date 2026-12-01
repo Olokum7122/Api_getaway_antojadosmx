@@ -12,7 +12,8 @@
  *   - No contiene lógica de negocio
  *   - No agrega/dedup valida exports (passthrough puro)
  *
- * SERVICIOS EXPORTADOS (según modelo feed.md):
+ * SERVICIOS EXPORTADOS (según modelo modelo anterior):
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   auth.service        → autenticación
  *   places.service      → lugares
  *   posts.service       → soc_posts (§3, §5)
@@ -24,7 +25,6 @@
  *   biz.service         → biz_posts (§1, §2, §5)
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md (Sección 11: Feed Service)
  * ══════════════════════════════════════════════════════════════════════════════
  */
 

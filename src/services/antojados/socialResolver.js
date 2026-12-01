@@ -21,7 +21,7 @@
  *   antojados_core.soc_places       → JOIN para saves feed
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md (Sección 5)
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   - socialMapper.js, social.service.js
  * ══════════════════════════════════════════════════════════════════════════════
  */

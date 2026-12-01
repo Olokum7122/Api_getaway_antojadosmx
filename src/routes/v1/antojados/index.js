@@ -13,7 +13,8 @@
  *   /api/v1/antojados/equipo/*                → perfiles, usuarios, UAC, admin changes
  *   /api/v1/antojados/efirma/*                → ciclo de e-firma
  *
- * SUB-ROUTERS (según modelo feed.md y modelo vertical/transversal):
+ * SUB-ROUTERS (según modelo modelo anterior y modelo vertical/transversal):
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   auth.routes        → autenticación
  *   app-diag.routes    → diagnóstico de app
  *   feedback.routes    → feedback de usuario
@@ -46,7 +47,7 @@
  * No se conserva compatibilidad ni fallback (CONTRATO_SEGUIMIENTO V-03).
  *
  * @see CONTRATO_API_OPERACIONES_V1.md §14 — Namespaces Propietarios
- * @see PLAN_REESTRUCTURACION_CONSUMO.md
+ * @see modelo anterior
  * ══════════════════════════════════════════════════════════════════════════════
  */
 const { Router } = require('express');

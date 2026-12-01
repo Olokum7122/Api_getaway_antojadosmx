@@ -16,7 +16,7 @@
  *   - No depende de ningún resolver/mapper en particular
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  * ══════════════════════════════════════════════════════════════════════════════
  */
 

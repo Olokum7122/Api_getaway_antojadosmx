@@ -11,18 +11,17 @@
 --   - No procesa media (lo hace Media Engine)
 --   - No acepta @sponsor_id (solo soc usa @user_id)
 --
--- PARÁMETROS (según feed.md §5):
+-- PARÁMETROS:
+-- Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/09_DATABASE_SCHEMA.md.
 --   @post_id, @user_id, @media_type (DEFAULT 'photo'),
 --   @media_url, @sort_order (DEFAULT 0), @asset_id (NULL),
 --   @thumb_url (NULL), @feed_url (NULL), @full_url (NULL)
 --
--- REGLAS (feed.md):
+-- REGLAS:
 --   §4: asset_id es el mediaId del Media Engine
 --   §6: thumb/feed/full son la interfaz estable
 --
 -- REFERENCIAS:
---   - apps-antojados/docs/feed.md (Sección 4: soc_post_media)
---   - apps-antojados/docs/feed.md (Sección 5: SPs — Media Attach)
 -- ═══════════════════════════════════════════════════════════════════════════
 --
 CREATE OR ALTER PROCEDURE antojados_core.sp_soc_post_media_attach

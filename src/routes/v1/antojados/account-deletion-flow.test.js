@@ -27,15 +27,31 @@ class Request {
     }
     if (statement.includes('INSERT INTO antojados_core.account_deletion_requests')) {
       if (failWrite) throw new Error('test database failure');
-      data.requests.push({ request_id: this.params.requestId, user_id: this.params.userId, account_kind: 'user' });
+      data.requests.push({ request_id: this.params.requestId, user_id: this.params.userId, account_kind: 'user',
+        survey_hash: Uint8Array.from(this.params.surveyHash) });
       data.active = false;
       data.revoked = true;
-      return { recordset: [] };
+      return { recordset: [{ account_kind: 'user' }] };
     }
     if (statement.includes('FROM antojados_core.account_deletion_requests r')) {
       return { recordsets: [data.requests, [{ total: data.requests.length }]] };
     }
     throw new Error('Consulta inesperada en prueba');
+  }
+  async execute(name) {
+    if (name === 'antojados_core.sp_account_deletion_request_create') {
+      if (failWrite) throw new Error('test database failure');
+      if (!state.active) throw Object.assign(new Error('La cuenta ya no está activa.'), { number: 50409 });
+      state.requests.push({ request_id: this.params.request_id, user_id: this.params.user_id, account_kind: 'user',
+        survey_hash: Uint8Array.from(this.params.survey_token_hash) });
+      state.active = false;
+      state.revoked = true;
+      return { recordset: [{ account_kind: 'user' }] };
+    }
+    if (name === 'antojados_core.sp_account_deletion_list') {
+      return { recordsets: [state.requests, [{ total: state.requests.length }]] };
+    }
+    throw new Error(`Procedimiento inesperado en prueba: ${name}`);
   }
 }
 const pool = { request() { return new Request(pool); } };
@@ -82,7 +98,11 @@ test('solicitud autenticada aparece en GT y revoca sesión; fallo no inactiva', 
   assert.equal(state.revoked, false);
   assert.equal(state.requests.length, 0);
   failWrite = false;
-  assert.equal((await submit()).status, 201);
+  const response = await submit();
+  assert.equal(response.status, 201);
+  const payload = await response.json();
+  assert.match(payload.survey_token, /^[A-Za-z0-9_-]{43}$/);
+  assert.deepEqual(Buffer.from(state.requests[0].survey_hash), crypto.createHash('sha256').update(payload.survey_token).digest());
   assert.equal(state.active, false);
   assert.equal(state.revoked, true);
   const pending = await (await queue()).json();

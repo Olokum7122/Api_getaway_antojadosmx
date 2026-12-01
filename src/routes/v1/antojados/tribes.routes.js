@@ -21,7 +21,8 @@ function pagination(query) {
 function send(res, promise, status = 200, meta = null) {
   promise.then(data => res.status(status).json(meta ? { data, meta } : { data })).catch(error => {
     const code = error.number;
-    const statusCode = [52600, 52800, 53101, 53404].includes(code) ? 400
+    const statusCode = [52600, 52800, 53101, 53404, 53702].includes(code) ? 400
+      : code === 53703 ? 401
       : [52601, 52603, 52803, 53103, 53405].includes(code) ? 403
         : [52604, 52804, 53104, 53408].includes(code) ? 404
           : [52609, 52809, 53109, 53406, 53407].includes(code) ? 409 : 500;
@@ -34,9 +35,27 @@ function validDetails(body) {
   return text(body?.name, 120) && (body.description == null || (typeof body.description === 'string' && body.description.length <= 500));
 }
 
+router.patch('/posts/:postId/chat-visibility', sessions.requireSession, (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!validId(req.params.postId) || typeof req.body?.visible !== 'boolean') return bad(res);
+  return send(res, service.setPostChatVisibility(req.authUserId, req.params.postId, req.body.visible));
+});
 router.get('/tribes', (req, res) => {
   const p = pagination(req.query); if (!p) return bad(res);
   return send(res, service.list(req.authUserId, p.limit, p.offset));
+});
+router.get('/tribes/unread', (req, res) => {
+  return send(res, service.unread(req.authUserId));
+});
+router.get('/tribes/own-posts', (req, res) => {
+  const p = pagination(req.query);
+  if (!p || !['barrio', 'pachanga'].includes(req.query.scope) ||
+      !['public', 'private'].includes(req.query.visibility)) return bad(res);
+  return send(res, service.ownPosts(req.authUserId, req.query.scope, req.query.visibility, p.limit, p.offset));
+});
+router.post('/tribes/push-devices', (req, res) => {
+  if (!text(req.body?.token, 2048) || !['android', 'ios'].includes(req.body?.platform)) return bad(res);
+  return send(res, service.registerPushDevice(req.authUserId, req.authSessionHash, req.body.token, req.body.platform));
 });
 router.get('/tribes/by-post/:postId', (req, res) => {
   const p = pagination(req.query); if (!validId(req.params.postId) || !p) return bad(res);
@@ -68,9 +87,17 @@ router.get('/tribes/:id/posts', (req, res) => {
     claseId: claseId == null ? null : Number(claseId),
   }), 200, { filtersApplied: true });
 });
+router.post('/tribes/:id/post-selections', (req, res) => {
+  const ids = req.body?.post_ids;
+  if (!validId(req.params.id) || !Array.isArray(ids) || ids.length > 30 ||
+      ids.some(id => !validId(id)) || new Set(ids).size !== ids.length) return bad(res);
+  return send(res, service.publicPostSelections(req.authUserId, req.params.id, ids));
+});
 router.post('/tribes/:id/posts/:postId', (req, res) => {
-  if (!validId(req.params.id) || !validId(req.params.postId) || !['add', 'remove'].includes(req.body?.action)) return bad(res);
-  return send(res, service.publicContentSet(req.authUserId, req.params.id, req.params.postId, req.body.action));
+  if (!validId(req.params.id) || !validId(req.params.postId) || !['add', 'remove'].includes(req.body?.action) ||
+      (req.body?.confirm_public != null && typeof req.body.confirm_public !== 'boolean') ||
+      (req.body?.confirm_public === true && req.body.action !== 'add')) return bad(res);
+  return send(res, service.publicContentSet(req.authUserId, req.params.id, req.params.postId, req.body.action, req.body.confirm_public === true));
 });
 router.post('/tribes/:id/membership', (req, res) => {
   const { action, target_user_id: target } = req.body || {};
@@ -86,12 +113,17 @@ router.post('/tribes/:id/invite-nickname', (req, res) => {
   return send(res, service.inviteNickname(req.authUserId, req.params.id, nickname.trim()), 201);
 });
 router.get('/tribes/:id/messages', (req, res) => {
-  const p = pagination(req.query); if (!validId(req.params.id) || !p) return bad(res);
-  return send(res, service.chatList(req.authUserId, req.params.id, p.limit, p.offset));
+  const p = pagination(req.query), before = req.query.before_message_id;
+  if (!validId(req.params.id) || !p || (before != null && (!validId(before) || p.offset !== 0))) return bad(res);
+  return send(res, service.chatList(req.authUserId, req.params.id, p.limit, p.offset, before), 200, { cursorSupported: true });
 });
 router.post('/tribes/:id/messages', (req, res) => {
   if (!validId(req.params.id) || !validId(req.body?.client_message_id) || !text(req.body?.body, 4000)) return bad(res);
   return send(res, service.chatSend(req.authUserId, req.params.id, req.body.client_message_id, req.body.body), 201);
+});
+router.post('/tribes/:id/read-through', (req, res) => {
+  if (!validId(req.params.id) || !validId(req.body?.message_id)) return bad(res);
+  return send(res, service.readThrough(req.authUserId, req.params.id, req.body.message_id));
 });
 router.post('/tribes/:id/close', (req, res) => {
   if (!validId(req.params.id)) return bad(res);

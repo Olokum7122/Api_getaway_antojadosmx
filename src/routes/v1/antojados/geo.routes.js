@@ -14,7 +14,7 @@
  *   POST   /geo/resolve      → resolver contexto por lat/lng (body)
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md (Sección 11.2)
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   - geo.service.js
  * ══════════════════════════════════════════════════════════════════════════════
  */

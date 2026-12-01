@@ -13,11 +13,12 @@
  *
  * ⚠️ CONTAMINACIÓN (DEUDA DOCUMENTADA):
  *   Exporta funciones de SPONSOR MANAGEMENT (tiles, setup, expediente)
- *   que NO pertenecen al modelo feed.md. Dependen de bizResolver
+ *   que NO pertenecen al modelo modelo anterior. Dependen de bizResolver
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   que también está contaminado.
  *   Ver docs/feed.auditoria.md (Deuda #2)
  *
- * FUNCIONES DEL MODELO (feed.md):
+ * FUNCIONES DEL MODELO (modelo anterior):
  *   createBizPost, listBizPosts, getBizPost, getBizPostMedia,
  *   likeBizPost, unlikeBizPost, deleteBizPost, addBizComment,
  *   listBizComments, tapBizPost, shareBizPost, clickBizCta
@@ -29,7 +30,6 @@
  *   listSponsorExpediente
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md (Sección 1, 2, 5)
  *   - bizResolver.js, bizMapper.js
  * ══════════════════════════════════════════════════════════════════════════════
  */

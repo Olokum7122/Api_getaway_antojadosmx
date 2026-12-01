@@ -19,7 +19,7 @@
  *   mapPlaceRatingsSummary → resumen de calificaciones
  *
  * REFERENCIAS:
- *   - antojadosmx/docs/feed.md
+ * Referencia vigente: Antojados/docs/APPS_ANTOJADOS_V2/03b_FEED_SYSTEM.md.
  *   - placesResolver.js, places.service.js
  * ══════════════════════════════════════════════════════════════════════════════
  */
